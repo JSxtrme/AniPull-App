@@ -127,7 +127,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -3166,16 +3165,18 @@ fun LibraryScreen(
 private fun BlurSpot(
     color: Color,
     size: Dp,
-    blurRadius: Dp,
     maxWidthPx: Float,
     maxHeightPx: Float,
     pulseDurationMs: Int,
 ) {
-    // 2.0-dev2.29: one soft blurred orb that drifts to random
+    // 2.0-dev2.30: one soft glowing orb that drifts to random
     // spots on screen and gently breathes (scale + alpha) while
     // it moves. The position is two Float Animatables (x and y)
     // that loop forever to a new random target, so the motion
-    // never repeats.
+    // never repeats. The softness is a RADIAL GRADIENT (colour
+    // fading to transparent), NOT Modifier.blur — the blur did
+    // not work on the phone and the spots came out as hard
+    // circles in dev2.29. A gradient is soft on every device.
     val density = LocalDensity.current
     val sizePx = with(density) { size.toPx() }
     val startX = remember { (Math.random() * maxWidthPx).toFloat() - sizePx / 2f }
@@ -3213,21 +3214,27 @@ private fun BlurSpot(
         modifier = Modifier
             .offset { IntOffset(xAnim.value.roundToInt(), yAnim.value.roundToInt()) }
             .size(size)
-            .background(color, CircleShape)
-            .blur(blurRadius)
-            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = spotAlpha },
+            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = spotAlpha }
+            .background(
+                Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to color,
+                        0.55f to color.copy(alpha = color.alpha * 0.35f),
+                        1.0f to Color.Transparent,
+                    ),
+                ),
+            ),
     )
 }
 
 @Composable
 fun LoadingScreen() {
-    // 2.0-dev2.29 loading screen (JS 2026-12-01): keep the
-    // CURRENT logo animation (rise + fade, 450 ms delay, 800 ms),
-    // but the logo is bigger (112 dp, was 88 dp) and the
-    // background is now random blur spots drifting around — the
-    // gradient and the loading bar are gone, the spots ARE the
-    // animation. Loading time is 2.25 s (see the LaunchedEffect
-    // that clears showLoading). No demo titles, ever, on this path.
+    // 2.0-dev2.30 loading screen (JS 2026-12-02): the dev2.29
+    // spots came out as HARD circles on the phone — Modifier.blur
+    // did not work there, so the preview (web blur) did not match
+    // the app. Fixed by making the softness a radial gradient
+    // (colour fading to transparent), which is soft on every
+    // device. Same logo (112 dp, rise + fade), same 2.25 s.
     var nameVisible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(450)
@@ -3262,12 +3269,12 @@ fun LoadingScreen() {
         val maxHeightPx = with(density) { maxHeight.toPx() }
         // Six soft blur spots drifting around (positioned from
         // the top-left via offset).
-        BlurSpot(color = Pink.copy(alpha = 0.5f), size = 180.dp, blurRadius = 50.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 6000)
-        BlurSpot(color = Color(0xFF7C5CFF).copy(alpha = 0.4f), size = 220.dp, blurRadius = 60.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 8000)
-        BlurSpot(color = Color.White.copy(alpha = 0.16f), size = 120.dp, blurRadius = 40.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 5000)
-        BlurSpot(color = Pink.copy(alpha = 0.35f), size = 150.dp, blurRadius = 45.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 7000)
-        BlurSpot(color = Color(0xFF4D7CF0).copy(alpha = 0.3f), size = 200.dp, blurRadius = 55.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 9000)
-        BlurSpot(color = Color(0xFFFF6EC7).copy(alpha = 0.35f), size = 160.dp, blurRadius = 48.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 6500)
+        BlurSpot(color = Pink.copy(alpha = 0.5f), size = 180.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 6000)
+        BlurSpot(color = Color(0xFF7C5CFF).copy(alpha = 0.4f), size = 220.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 8000)
+        BlurSpot(color = Color.White.copy(alpha = 0.16f), size = 120.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 5000)
+        BlurSpot(color = Pink.copy(alpha = 0.35f), size = 150.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 7000)
+        BlurSpot(color = Color(0xFF4D7CF0).copy(alpha = 0.3f), size = 200.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 9000)
+        BlurSpot(color = Color(0xFFFF6EC7).copy(alpha = 0.35f), size = 160.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 6500)
         // Centered layer: soft pink glow behind the logo, then
         // the logo + name + loading text on top.
         Box(

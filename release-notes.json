@@ -1,1 +1,1 @@
-{"features":["The loading screen has a new look — the logo is bigger and the background is now soft coloured blur spots drifting around, with a gentle pink glow behind the logo. The loading bar is gone; the spots are the animation. Loading now takes up to 2.25 seconds so the entrance plays out fully."],"fixes":[]}
+{"features":[],"fixes":["Fixed the loading screen spots — they were showing as hard circles instead of soft blurs. They are now proper soft glowing spots that fade out at the edges, like the preview."]}
