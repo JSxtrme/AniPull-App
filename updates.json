@@ -69,13 +69,13 @@
     ]
   },
   "dev": {
-    "versionCode": 90,
-    "versionName": "2.0-dev2.29",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.29/anipull-2.0-dev2.29.apk",
-    "sha256": "c6a50ed6d9f0be104e9db8489a9eb9a9031511f559d15f0fd8cbb940ac1cb73c",
-    "features": [
-      "The loading screen has a new look \u2014 the logo is bigger and the background is now soft coloured blur spots drifting around, with a gentle pink glow behind the logo. The loading bar is gone; the spots are the animation. Loading now takes up to 2.25 seconds so the entrance plays out fully."
-    ],
-    "fixes": []
+    "versionCode": 91,
+    "versionName": "2.0-dev2.30",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.30/anipull-2.0-dev2.30.apk",
+    "sha256": "4132023578f8396588355ee8d8b972299af698cd18a8357019b84742f641aaec",
+    "features": [],
+    "fixes": [
+      "Fixed the loading screen spots \u2014 they were showing as hard circles instead of soft blurs. They are now proper soft glowing spots that fade out at the edges, like the preview."
+    ]
   }
 }
