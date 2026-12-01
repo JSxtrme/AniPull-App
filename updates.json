@@ -69,13 +69,13 @@
     ]
   },
   "dev": {
-    "versionCode": 89,
-    "versionName": "2.0-dev2.28",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.28/anipull-2.0-dev2.28.apk",
-    "sha256": "5d915299893da22823843e302389ef39cd4c44ccda8c0434dea3bb612f438e07",
-    "features": [],
-    "fixes": [
-      "The \"Assembling file\u2026\" percentage now adapts to any download length instead of assuming a fixed time \u2014 short downloads follow the real progress exactly, and long ones get a gentle nudge only when the real progress stalls, never racing ahead. It still never fakes being done: only the real finish shows 100%."
-    ]
+    "versionCode": 90,
+    "versionName": "2.0-dev2.29",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.29/anipull-2.0-dev2.29.apk",
+    "sha256": "c6a50ed6d9f0be104e9db8489a9eb9a9031511f559d15f0fd8cbb940ac1cb73c",
+    "features": [
+      "The loading screen has a new look \u2014 the logo is bigger and the background is now soft coloured blur spots drifting around, with a gentle pink glow behind the logo. The loading bar is gone; the spots are the animation. Loading now takes up to 2.25 seconds so the entrance plays out fully."
+    ],
+    "fixes": []
   }
 }
