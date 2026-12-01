@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -126,6 +127,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -2165,8 +2167,12 @@ fun AnipullAppInner() {
     // animation instead of it being eaten by onboarding time.
     LaunchedEffect(onboardingDone) {
         if (!onboardingDone) return@LaunchedEffect
-        // 4.8.16 loading range: min 1.75s (animation plays), max 2.0s (hard cap, NOT 1.75). Between 1.75 and 2.0, wait up to 250ms more for at least one home poster to be on disk (preload below runs during loading), then show home anyway at 2.0s total, even if posters are still loading.
-        kotlinx.coroutines.delay(1750)
+        // 2.0-dev2.29 loading range: min 2.0s (animation plays),
+        // max 2.25s (hard cap). Between 2.0 and 2.25, wait up to
+        // 250ms more for at least one home poster to be on disk
+        // (preload below runs during loading), then show home
+        // anyway at 2.25s total, even if posters are still loading.
+        kotlinx.coroutines.delay(2000)
         val deadline = System.currentTimeMillis() + 250
         while (System.currentTimeMillis() < deadline) {
             val anyPosterOnDisk = liveSections?.flatMap { it.titles }?.any { it.poster != null && isPosterOnDisk(it.poster!!, context) } == true
@@ -3157,20 +3163,71 @@ fun LibraryScreen(
 }
 
 @Composable
-fun LoadingScreen() {
-    // 1.9-dev2 loading screen, JS's spec: a soft pink / black / white
-    // gradient moving very calmly, the Orbit logo appears and moves up,
-    // then the "AniPull" name appears, with a small loading bar under
-    // it — then Home. No demo titles, ever, on this path.
-    val transition = rememberInfiniteTransition(label = "loadingGradient")
-    val shift by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = tween(4000, easing = androidx.compose.animation.core.LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+private fun BlurSpot(
+    color: Color,
+    size: Dp,
+    blurRadius: Dp,
+    maxWidthPx: Float,
+    maxHeightPx: Float,
+    pulseDurationMs: Int,
+) {
+    // 2.0-dev2.29: one soft blurred orb that drifts to random
+    // spots on screen and gently breathes (scale + alpha) while
+    // it moves. The position is two Float Animatables (x and y)
+    // that loop forever to a new random target, so the motion
+    // never repeats.
+    val density = LocalDensity.current
+    val sizePx = with(density) { size.toPx() }
+    val startX = remember { (Math.random() * maxWidthPx).toFloat() - sizePx / 2f }
+    val startY = remember { (Math.random() * maxHeightPx).toFloat() - sizePx / 2f }
+    val xAnim = remember { Animatable(startX) }
+    val yAnim = remember { Animatable(startY) }
+    val pulse = rememberInfiniteTransition(label = "spotPulse")
+    val scale by pulse.animateFloat(
+        initialValue = 0.88f, targetValue = 1.14f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(pulseDurationMs, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
         ),
-        label = "gradientShift",
+        label = "spotScale",
     )
+    val spotAlpha by pulse.animateFloat(
+        initialValue = 0.75f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(pulseDurationMs, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "spotAlpha",
+    )
+    LaunchedEffect(Unit) {
+        while (true) {
+            val targetX = (Math.random() * maxWidthPx).toFloat() - sizePx / 2f
+            val targetY = (Math.random() * maxHeightPx).toFloat() - sizePx / 2f
+            val duration = (7000..13000).random()
+            val spec = tween<Float>(duration, easing = FastOutSlowInEasing)
+            launch { xAnim.animateTo(targetX, spec) }
+            yAnim.animateTo(targetY, spec)
+        }
+    }
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(xAnim.value.roundToInt(), yAnim.value.roundToInt()) }
+            .size(size)
+            .background(color, CircleShape)
+            .blur(blurRadius)
+            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = spotAlpha },
+    )
+}
+
+@Composable
+fun LoadingScreen() {
+    // 2.0-dev2.29 loading screen (JS 2026-12-01): keep the
+    // CURRENT logo animation (rise + fade, 450 ms delay, 800 ms),
+    // but the logo is bigger (112 dp, was 88 dp) and the
+    // background is now random blur spots drifting around — the
+    // gradient and the loading bar are gone, the spots ARE the
+    // animation. Loading time is 2.25 s (see the LaunchedEffect
+    // that clears showLoading). No demo titles, ever, on this path.
     var nameVisible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(450)
@@ -3186,55 +3243,79 @@ fun LoadingScreen() {
         animationSpec = tween(800),
         label = "logoAlpha",
     )
-    Box(
+    val glowPulse = rememberInfiniteTransition(label = "loadingGlow")
+    val glowAlpha by glowPulse.animateFloat(
+        initialValue = 0.7f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(7000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "glowAlpha",
+    )
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF2A1020),
-                        Color(0xFF07070C),
-                        Color(0xFF1A1A24),
-                        Color(0xFF07070C),
-                    ),
-                    start = Offset(0f, shift * 1000f),
-                    end = Offset(1000f, 1000f - shift * 1000f),
-                )
-            ),
-        contentAlignment = Alignment.Center,
+            .background(Color(0xFF07070C)),
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        val density = LocalDensity.current
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val maxHeightPx = with(density) { maxHeight.toPx() }
+        // Six soft blur spots drifting around (positioned from
+        // the top-left via offset).
+        BlurSpot(color = Pink.copy(alpha = 0.5f), size = 180.dp, blurRadius = 50.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 6000)
+        BlurSpot(color = Color(0xFF7C5CFF).copy(alpha = 0.4f), size = 220.dp, blurRadius = 60.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 8000)
+        BlurSpot(color = Color.White.copy(alpha = 0.16f), size = 120.dp, blurRadius = 40.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 5000)
+        BlurSpot(color = Pink.copy(alpha = 0.35f), size = 150.dp, blurRadius = 45.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 7000)
+        BlurSpot(color = Color(0xFF4D7CF0).copy(alpha = 0.3f), size = 200.dp, blurRadius = 55.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 9000)
+        BlurSpot(color = Color(0xFFFF6EC7).copy(alpha = 0.35f), size = 160.dp, blurRadius = 48.dp, maxWidthPx = maxWidthPx, maxHeightPx = maxHeightPx, pulseDurationMs = 6500)
+        // Centered layer: soft pink glow behind the logo, then
+        // the logo + name + loading text on top.
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
             Box(
                 modifier = Modifier
-                    .size(96.dp)
-                    .padding(top = logoOffset)
-                    .background(Color.Transparent),
-                contentAlignment = Alignment.Center,
-            ) {
-                androidx.compose.foundation.Image(
-                    painter = painterResource(R.drawable.ic_launcher_foreground),
-                    contentDescription = "Anipull",
-                    modifier = Modifier.size(88.dp),
-                    alpha = logoAlpha,
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            if (nameVisible) {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = Color.White)) { append("Ani") }
-                        withStyle(SpanStyle(color = Pink)) { append("Pull") }
-                    },
-                    fontSize = 34.sp, fontWeight = FontWeight.ExtraBold,
-                )
-                Spacer(Modifier.height(20.dp))
-                androidx.compose.material3.LinearProgressIndicator(
-                    modifier = Modifier.width(120.dp),
-                    color = Pink,
-                    trackColor = Color.White.copy(alpha = 0.12f),
-                )
-                Spacer(Modifier.height(12.dp))
-                Text("Loading catalogs…", color = Muted, fontSize = 13.sp)
+                    .size(420.dp)
+                    .graphicsLayer { alpha = glowAlpha }
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Pink.copy(alpha = 0.16f),
+                                Pink.copy(alpha = 0.05f),
+                                Color.Transparent,
+                            ),
+                        ),
+                        shape = CircleShape,
+                    ),
+            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier
+                        .size(120.dp)
+                        .padding(top = logoOffset)
+                        .background(Color.Transparent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.foundation.Image(
+                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        contentDescription = "Anipull",
+                        modifier = Modifier.size(112.dp),
+                        alpha = logoAlpha,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                if (nameVisible) {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = Color.White)) { append("Ani") }
+                            withStyle(SpanStyle(color = Pink)) { append("Pull") }
+                        },
+                        fontSize = 34.sp, fontWeight = FontWeight.ExtraBold,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Text("Loading catalogs…", color = Muted, fontSize = 13.sp)
+                }
             }
         }
     }
