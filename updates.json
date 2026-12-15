@@ -69,13 +69,14 @@
     ]
   },
   "dev": {
-    "versionCode": 92,
-    "versionName": "2.0-dev2.31",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.31/anipull-2.0-dev2.31.apk",
-    "sha256": "1c7070be5bbe75dd768ad054fca441246b2dc0e7a2a1fb4c22ecca2e42dc6559",
-    "features": [],
-    "fixes": [
-      "Size checking is much faster now \u2014 it no longer waits on hanging servers, and it won't settle for a huge file while a normal-sized one might still arrive."
-    ]
+    "versionCode": 93,
+    "versionName": "2.0-dev2.32",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.32/anipull-2.0-dev2.32.apk",
+    "sha256": "4f89f9d5661b860b940fbc8e0531f7f59b3c1ad7547274ea0ba1a25746345214",
+    "features": [
+      "Server 9 is a brand-new source with hard-subbed 1080p files \u2014 noticeably smaller downloads for newer titles, sub and dub.",
+      "Size checking is faster again: backup servers now start checking in the background instead of waiting their turn."
+    ],
+    "fixes": []
   }
 }
