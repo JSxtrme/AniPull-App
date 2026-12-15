@@ -57,13 +57,7 @@ object ServerHealth {
         6 -> Probe("https://aniwaves.tv/")
         7 -> Probe("https://anikotoapi.site/recent-anime?per_page=1")
         8 -> Probe("https://anime.uniquestream.net/api/v1/search?query=frieren")
-        9 -> Probe(
-            "https://anv.to/api/catalog",
-            method = "POST",
-            headers = mapOf("Content-Type" to "application/json"),
-            body = """{"operation":"SearchAnime","variables":{"search":"frieren","page":1,"perPage":1}}"""
-                .toByteArray(Charsets.UTF_8),
-        )
+        9 -> Probe("https://reanime.cz/api/v1/search?q=frieren&limit=1")
         else -> null
     }
 

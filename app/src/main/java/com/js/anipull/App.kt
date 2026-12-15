@@ -5689,11 +5689,6 @@ private suspend fun resolveOnly(
     // the first server-3 call (MainActivity does this at launch;
     // this is the belt-and-braces copy for the download path).
     CronetHttp.setContext(context)
-    // 2.0-dev2.31 TEMPORARY: Miruro probe (log-only, deduped per
-    // title+episode, fire-and-forget) — answers whether Miruro's
-    // sun/bee API is reachable from this phone. Never blocks or
-    // alters the resolve below. See MiruroProbe.kt.
-    MiruroProbe.probeAsync(title, anilistId, episode.number)
     val preferred = serverOverride ?: preferredServerNumber(context)
     // 2.0-dev2.8: read once here and threaded down — the race, the
     // cache key and the in-flight coalesce key all key off this
@@ -5735,7 +5730,7 @@ private suspend fun resolveOnly(
     } else null
     val upFrontClearance = storedClearance ?: PaheClearance(null, null, false)
     val firstNumbers = if (storedClearance != null) numbers else numbers.filter { it != 3 }
-    val firstCandidates = firstNumbers.mapNotNull { ServerRegistry.build(it, upFrontClearance.cookie, upFrontClearance.userAgent) }
+    val firstCandidates = firstNumbers.mapNotNull { ServerRegistry.build(it, upFrontClearance.cookie, upFrontClearance.userAgent, preferSoft) }
     // 2.0-dev1.7: resolveWithFailover returns ResolvedDownload —
     // the link PLUS the winning server (null when all failed).
     // onAttempt is passed through so the UI can show live progress

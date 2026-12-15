@@ -619,6 +619,14 @@ object HlsDownloader {
         // 2.0-dev2.19: remux fraction 0..1 (concat 0..0.5, mux
         // 0.5..1) — the engine maps it onto the bar.
         onRemuxProgress: ((Float) -> Unit)? = null,
+        // 2.0-dev2.32: hard-subbed stream (subs baked in, no
+        // tracks exist) — the English-subtitle gate below must
+        // not fail it. Server 9's hard-sub leg.
+        hardSubbed: Boolean = false,
+        // 2.0-dev2.32: base64 playlist key when playlists arrive
+        // Base64+XOR-encoded (Server 9 / FlixCloud); null =
+        // plaintext playlists, unchanged behaviour.
+        playlistKeyB64: String? = null,
     ): HlsDownloadResult = withContext(Dispatchers.IO) {
         val overrideKey: ByteArray? = keyOverrideB64?.let {
             runCatching { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }.getOrNull()
@@ -631,6 +639,27 @@ object HlsDownloader {
         val fetchHeaders: Map<String, String> = buildMap {
             referer?.takeIf { it.isNotBlank() }?.let { put("Referer", it) }
             origin?.takeIf { it.isNotBlank() }?.let { put("Origin", it) }
+        }
+        // 2.0-dev2.32: encoded playlists (Server 9). A body that
+        // already starts with #EXTM3U passes through untouched;
+        // anything else is Base64-decoded and XORed with the
+        // playlist key. A failed decode returns the raw text —
+        // the parsers below then fail honestly on no segments,
+        // exactly as a corrupt plaintext playlist would.
+        val playlistKey: ByteArray? = playlistKeyB64?.let {
+            runCatching { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }.getOrNull()
+                ?.takeIf { bytes -> bytes.isNotEmpty() }
+        }
+        fun decodePlaylist(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("#EXTM3U") || playlistKey == null) return raw
+            return runCatching {
+                val payload = android.util.Base64.decode(trimmed, android.util.Base64.DEFAULT)
+                val out = ByteArray(payload.size) { i ->
+                    (payload[i].toInt() xor playlistKey[i % playlistKey.size].toInt()).toByte()
+                }
+                String(out, Charsets.UTF_8)
+            }.getOrDefault(raw)
         }
 
         tempDir.mkdirs()
@@ -687,7 +716,7 @@ object HlsDownloader {
         }.let {
             DownloadLogs.log("HLS", "master playlist: HTTP ${it.code}, ${it.bytes.size} bytes")
             if (it.code != 200) throw java.io.IOException("Playlist fetch failed (HTTP ${it.code}) — the link may have expired, retry the download.")
-            it.text
+            decodePlaylist(it.text)
         }
         // 2.0-dev2.7 DEFECT 2: the fetch above is a blocking call
         // (up to 15s x 3 attempts, no cancellation inside it) —
@@ -729,7 +758,7 @@ object HlsDownloader {
             }.let {
                 DownloadLogs.log("HLS", "variant playlist: HTTP ${it.code}, ${it.bytes.size} bytes")
                 if (it.code != 200) throw java.io.IOException("Variant playlist fetch failed (HTTP ${it.code}) — the link may have expired, retry the download.")
-                it.text
+                decodePlaylist(it.text)
             }
         }
         // 2.0-dev2.7 DEFECT 2: same post-fetch cancel check as
@@ -790,7 +819,7 @@ object HlsDownloader {
                     if (it.code != 200) {
                         DownloadLogs.log("HLS", "audio playlist HTTP ${it.code} — continuing without separate audio (remux decides)")
                         null
-                    } else it.text
+                    } else decodePlaylist(it.text)
                 }
                 if (audioText != null) {
                     if (isCancelled()) throw CancellationException("HLS download cancelled")
@@ -818,7 +847,9 @@ object HlsDownloader {
         // English cues are kept and embedded at the remux, not
         // fetched twice.
         var englishSubs: SubtitleTrackCues? = null
-        val needsEnglishSubs = audioCode(audio) != "eng"
+        // 2.0-dev2.32: a hard-subbed stream has no subtitle
+        // tracks to gate on — subs are in the picture.
+        val needsEnglishSubs = audioCode(audio) != "eng" && !hardSubbed
         if (needsEnglishSubs) {
             val enTracks = (linkSubtitles + subtitleTracks).distinctBy { it.url }
                 .filter { normalizeSubtitleLanguage(it.language, it.label) == "en" }

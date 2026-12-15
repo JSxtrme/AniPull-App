@@ -1,1 +1,1 @@
-{"features":[],"fixes":["Size checking is much faster now — it no longer waits on hanging servers, and it won't settle for a huge file while a normal-sized one might still arrive."]}
+{"features": ["Server 9 is a brand-new source with hard-subbed 1080p files \u2014 noticeably smaller downloads for newer titles, sub and dub.", "Size checking is faster again: backup servers now start checking in the background instead of waiting their turn."], "fixes": []}

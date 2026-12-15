@@ -311,6 +311,8 @@ object DownloadEngine {
                     put("link_type", "hls")
                     put("link_url", link.masterPlaylistUrl)
                     link.keyOverrideB64?.let { put("link_key", it) }
+                    link.playlistKeyB64?.let { put("link_plkey", it) }
+                    if (link.hardSubbed) put("link_hardsub", true)
                     link.ivOverrideB64?.let { put("link_iv", it) }
                     link.referer?.let { put("link_referer", it) }
                     link.origin?.let { put("link_origin", it) }
@@ -356,6 +358,8 @@ object DownloadEngine {
                     actualQuality = linkQuality,
                     estimatedSizeBytes = linkSize,
                     sizeIsEstimate = linkSizeEst,
+                    hardSubbed = obj.optBoolean("link_hardsub", false),
+                    playlistKeyB64 = obj.optString("link_plkey").takeIf { it.isNotBlank() },
                 )
             }
             DownloadJob(
@@ -1114,6 +1118,8 @@ object DownloadEngine {
                             // remux instead of freezing at 87%.
                             linkSubtitles = attemptLink.subtitles,
                             onRemuxProgress = { frac -> reportRemuxProgress(id, frac) },
+                            hardSubbed = attemptLink.hardSubbed,
+                            playlistKeyB64 = attemptLink.playlistKeyB64,
                         )
                         hlsActualHeight = hlsResult.actualHeight
                     }
@@ -1641,7 +1647,13 @@ object DownloadEngine {
             return null
         }
         val stored = CloudflareClearance.loadStored(ctx)
-        val candidates = numbers.mapNotNull { ServerRegistry.build(it, stored?.cookieValue, stored?.userAgent) }
+        // 2.0-dev2.32: server 9's leg pick follows the same
+        // soft-subs setting resolveOnly threads in (read here,
+        // declared with the other modes below would be too late
+        // for the candidate build).
+        val candidates = numbers.mapNotNull {
+            ServerRegistry.build(it, stored?.cookieValue, stored?.userAgent, prefs(ctx).getBoolean("prefer_soft_subs", false))
+        }
         if (candidates.isEmpty()) {
             DownloadLogs.logJob(job.id, "RESOLVE", "stall failover: no candidates could be built")
             return null

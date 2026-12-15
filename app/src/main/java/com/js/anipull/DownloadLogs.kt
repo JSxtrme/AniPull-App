@@ -331,7 +331,7 @@ object DownloadLogs {
     // sourceName (AniZoneResolver 1, JustAnimeResolver 2,
     // PaheResolver 3, AniPmResolver 4, Nino2Resolver 5,
     // AniWavesResolver 6, AnikotoResolver 7, AnimeStreamResolver 8,
-    // AnvResolver 9, AnimeHeavenResolver 10): if a source is renamed or renumbered there,
+    // ReAnimeResolver 9, AnimeHeavenResolver 10): if a source is renamed or renumbered there,
     // update this map in the same change. Unknown number (0 = no
     // enqueue/runJob line) stays "unknown", never a guessed name.
     private fun serverName(number: Int): String = when (number) {
@@ -343,7 +343,7 @@ object DownloadLogs {
         6 -> "AniWaves"
         7 -> "Anikoto"
         8 -> "AnimeStream"
-        9 -> "Anv"
+        9 -> "ReAnime"
         10 -> "AnimeHeaven"
         else -> "unknown"
     }

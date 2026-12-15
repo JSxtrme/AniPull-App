@@ -2,6 +2,7 @@ package com.js.anipull
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -113,6 +114,18 @@ sealed class ResolvedLink {
         // fetch failed (unprobed — those stay in the plain unknown
         // tier below any known-quality link).
         val masterHasNoVariants: Boolean = false,
+        // 2.0-dev2.32: true when subtitles are BAKED INTO the
+        // video (hard-subbed stream, no subtitle tracks exist).
+        // The English-subtitle gate in HlsDownloader must not
+        // fail such a download for lacking a track that cannot
+        // exist. Set by Server 9's hard-sub leg.
+        val hardSubbed: Boolean = false,
+        // 2.0-dev2.32: base64 of the 32-byte playlist key when
+        // this server's playlists arrive Base64+XOR-encoded
+        // instead of plaintext #EXTM3U (Server 9 / FlixCloud).
+        // HlsDownloader decodes master/media/audio playlist
+        // bodies with it; null = plaintext, unchanged behaviour.
+        val playlistKeyB64: String? = null,
     ) : ResolvedLink()
     data class Failed(val message: String) : ResolvedLink()
 }
@@ -252,7 +265,7 @@ object EpisodeSources {
     fun aniWaves(): EpisodeSource = AniWavesEpisodeSource()
     fun anikoto(): EpisodeSource = AnikotoEpisodeSource()
     fun animeStream(): EpisodeSource = AnimeStreamEpisodeSource()
-    fun anv(): EpisodeSource = AnvEpisodeSource()
+    fun reanime(preferSoft: Boolean = false): EpisodeSource = ReAnimeEpisodeSource(preferSoft)
     fun animeHeaven(): EpisodeSource = AnimeHeavenEpisodeSource()
 }
 
@@ -487,17 +500,53 @@ object MultiSourceResolver {
             ).filter { it.isNotEmpty() }
             else -> candidates.chunked(RESOLVE_RACE_BATCH)
         }
+        // 2.0-dev2.32: OVERLAP. In a phased race, phase 2's
+        // racers launch NOW, alongside phase 1, and their results
+        // are HELD until the phase-1 decision (preferred-kind
+        // exact parked, or the 8 s phase deadline). The decision
+        // rules are identical to the sequential phases — if phase
+        // 1 holds a preferred-kind exact, phase 2 is cancelled
+        // unread and the pool pick decides exactly as before;
+        // otherwise phase 2 consumes arrivals that may already be
+        // done, with its batch clock starting at the decision, so
+        // the worst case is the same ~23 s bound and the typical
+        // case stops paying phase 1's wait before phase 2 even
+        // starts. Held racers get attempt cap = phase wait +
+        // batch wait so the post-decision budget stays whole, and
+        // their onAttempt fires only when phase 2 begins.
+        var heldPhase2: List<Deferred<Triple<EpisodeSource, ResolvedLink, Long>>>? = null
+        if (phased && groups.size == 2) {
+            heldPhase2 = launchRacers(
+                CoroutineScope(currentCoroutineContext()),
+                groups[1], title, anilistId, number, audio, quality,
+                onAttempt = null,
+                preferSmaller = preferSmaller,
+                preferLargest = preferLargest,
+                requestedHeight = qualityHeight(quality),
+                attemptTimeoutMs = RESOLVE_PHASE_WAIT_MS + RESOLVE_BATCH_WAIT_MS,
+            )
+        }
         for ((groupIndex, group) in groups.withIndex()) {
             val isPhase1 = phased && groupIndex == 0
             val phaseDeadlineMs = if (isPhase1) System.currentTimeMillis() + RESOLVE_PHASE_WAIT_MS else null
             if (isPhase1) DownloadLogs.log(
                 "RESOLVE",
                 "phased race: phase 1 = servers ${group.map { it.serverNumber }} (${if (preferDirectMode) "DDL first" else "HLS first"}), " +
-                    "phase 2 = ${if (groups.size > 1) "servers ${groups[1].map { it.serverNumber }}" else "none"}",
+                    "phase 2 = ${if (groups.size > 1) "servers ${groups[1].map { it.serverNumber }} (launched early, held)" else "none"}",
             )
-            val result = raceGroup(group, title, anilistId, number, audio, quality, onAttempt, preferSmaller, preferDirectMode, preferSoftMode, preferLargest, phaseDeadlineMs)
+            val preLaunched = if (phased && groupIndex == 1) heldPhase2 else null
+            if (preLaunched != null) {
+                // Phase 2 begins: announce its servers now (held
+                // racers stayed silent during phase 1).
+                group.forEach { onAttempt?.invoke(it.serverNumber) }
+                heldPhase2 = null
+            }
+            val result = raceGroup(group, title, anilistId, number, audio, quality, onAttempt, preferSmaller, preferDirectMode, preferSoftMode, preferLargest, phaseDeadlineMs, preLaunched)
             last = result.last
-            if (result.winner != null) return result.winner
+            if (result.winner != null) {
+                heldPhase2?.forEach { it.cancel() }
+                return result.winner
+            }
             exactCandidates += result.exactCandidates
             if (isPhase1) {
                 val hasPreferred = exactCandidates.any {
@@ -508,6 +557,8 @@ object MultiSourceResolver {
                         "RESOLVE",
                         "phase 1 already holds preferred-kind exacts — skipping phase 2",
                     )
+                    heldPhase2?.forEach { it.cancel() }
+                    heldPhase2 = null
                     break
                 }
             }
@@ -853,54 +904,22 @@ object MultiSourceResolver {
         // whatever arrived; the caller then runs the next phase
         // or picks from the parked pools.
         phaseDeadlineMs: Long? = null,
+        // 2.0-dev2.32: racers launched early and HELD (phased
+        // overlap — see resolveWithFailover). When given, this
+        // group consumes them instead of launching its own; the
+        // batch clock (deadline + size grace) still starts HERE,
+        // at the phase decision, so the post-decision budget is
+        // exactly what the sequential phases gave it.
+        preLaunched: List<Deferred<Triple<EpisodeSource, ResolvedLink, Long>>>? = null,
     ): RaceResult {
         val requestedHeight = qualityHeight(quality)
         val floor = qualityFloorFor(requestedHeight)
-        val scope = CoroutineScope(currentCoroutineContext())
-        val deferreds = group.map { src ->
-            scope.async {
-                onAttempt?.invoke(src.serverNumber)
-                val startedMs = System.currentTimeMillis()
-                try {
-                    val raw = withTimeoutOrNull(RESOLVE_ATTEMPT_TIMEOUT_MS) {
-                        src.resolveEpisode(title, anilistId, number, audio, quality)
-                    } ?: ResolvedLink.Failed("Server ${src.serverNumber} timed out.")
-                    // 2.0-dev2.6: probe an unknown-quality link now —
-                    // a 360p file hiding behind an unknown label is
-                    // parked below, never crowned. Known links are
-                    // untouched (no added latency). 2.0-dev2.7: HLS
-                    // links are proved from the master playlist too,
-                    // so an HLS-only server can win on merit.
-                    // 2.0-dev2.8: smallest-file mode — an HLS link
-                    // that proves the exact height also gets its
-                    // size attached here, inside the racer, so all
-                    // candidates size in parallel (see
-                    // attachExactHlsSizeIfNeeded). The dev2.8 size
-                    // caches make a re-tap's master fetch usually
-                    // free; a failed estimate just leaves the size
-                    // unknown.
-                    val enriched = enrichLink(raw)
-                    val r = if (preferSmaller || preferLargest) attachExactHlsSizeIfNeeded(enriched, quality, audio, requestedHeight) else enriched
-                    val tookMs = System.currentTimeMillis() - startedMs
-                    when (r) {
-                        is ResolvedLink.DirectMp4 -> {
-                            DownloadLogs.log("RESOLVE", "Server ${src.serverNumber} (${src.sourceName}): OK in ${tookMs}ms — DDL mp4, offered ${r.offeredHeight() ?: "?"}p (${DownloadLogs.sanitizeUrl(r.url)})" + (r.sizeBytes()?.let { " size=${formatSizeBytes(it, r.sizeIsEstimate())}" } ?: ""))
-                        }
-                        is ResolvedLink.Hls -> {
-                            DownloadLogs.log("RESOLVE", "Server ${src.serverNumber} (${src.sourceName}): OK in ${tookMs}ms — HLS master, offered ${r.offeredHeight() ?: "?"}p (${DownloadLogs.sanitizeUrl(r.masterPlaylistUrl)})" + (r.sizeBytes()?.let { " size=${formatSizeBytes(it, r.sizeIsEstimate())}" } ?: ""))
-                        }
-                        is ResolvedLink.Failed -> {
-                            DownloadLogs.log("RESOLVE", "Server ${src.serverNumber}: FAILED in ${tookMs}ms — ${r.message}")
-                        }
-                    }
-                    Triple(src, r, tookMs)
-                } catch (e: Exception) {
-                    val tookMs = System.currentTimeMillis() - startedMs
-                    DownloadLogs.log("RESOLVE", "Server ${src.serverNumber}: EXCEPTION in ${tookMs}ms — ${e.javaClass.simpleName}: ${e.message ?: ""}")
-                    Triple(src, ResolvedLink.Failed(friendlyDownloadError(e)), tookMs)
-                }
-            }
-        }
+        val deferreds = preLaunched ?: launchRacers(
+            CoroutineScope(currentCoroutineContext()),
+            group, title, anilistId, number, audio, quality, onAttempt,
+            preferSmaller, preferLargest, requestedHeight,
+            attemptTimeoutMs = RESOLVE_ATTEMPT_TIMEOUT_MS,
+        )
         var last: ResolvedLink = ResolvedLink.Failed("All servers failed — tap Retry.")
         var winner: ResolvedDownload? = null
         var downgrade: ResolvedDownload? = null
@@ -1171,6 +1190,74 @@ object MultiSourceResolver {
         pending.forEach { it.cancel() }
         return RaceResult(winner, downgrade, fallback, unknownFallback, unprovableFallback, last, exactCandidates)
     }
+
+    // 2.0-dev2.32: racer launch, extracted from raceGroup so the
+    // phased race can start phase 2's racers at t=0 and HOLD
+    // their results until the phase-1 decision (overlap). A held
+    // racer gets a longer attempt cap (phase wait + batch wait)
+    // so its post-decision budget stays the full batch window,
+    // and its onAttempt stays silent until phase 2 actually
+    // starts (UI parity — the sheet must not claim servers are
+    // being tried before their phase begins). Winner logic is
+    // untouched: raceGroup consumes the same triples either way.
+    private fun launchRacers(
+        scope: CoroutineScope,
+        group: List<EpisodeSource>,
+        title: ApiTitle,
+        anilistId: Long?,
+        number: Int,
+        audio: String,
+        quality: String,
+        onAttempt: ((Int) -> Unit)?,
+        preferSmaller: Boolean,
+        preferLargest: Boolean,
+        requestedHeight: Int,
+        attemptTimeoutMs: Long,
+    ): List<Deferred<Triple<EpisodeSource, ResolvedLink, Long>>> =
+        group.map { src ->
+            scope.async {
+                onAttempt?.invoke(src.serverNumber)
+                val startedMs = System.currentTimeMillis()
+                try {
+                    val raw = withTimeoutOrNull(attemptTimeoutMs) {
+                        src.resolveEpisode(title, anilistId, number, audio, quality)
+                    } ?: ResolvedLink.Failed("Server ${src.serverNumber} timed out.")
+                    // 2.0-dev2.6: probe an unknown-quality link now —
+                    // a 360p file hiding behind an unknown label is
+                    // parked below, never crowned. Known links are
+                    // untouched (no added latency). 2.0-dev2.7: HLS
+                    // links are proved from the master playlist too,
+                    // so an HLS-only server can win on merit.
+                    // 2.0-dev2.8: smallest-file mode — an HLS link
+                    // that proves the exact height also gets its
+                    // size attached here, inside the racer, so all
+                    // candidates size in parallel (see
+                    // attachExactHlsSizeIfNeeded). The dev2.8 size
+                    // caches make a re-tap's master fetch usually
+                    // free; a failed estimate just leaves the size
+                    // unknown.
+                    val enriched = enrichLink(raw)
+                    val r = if (preferSmaller || preferLargest) attachExactHlsSizeIfNeeded(enriched, quality, audio, requestedHeight) else enriched
+                    val tookMs = System.currentTimeMillis() - startedMs
+                    when (r) {
+                        is ResolvedLink.DirectMp4 -> {
+                            DownloadLogs.log("RESOLVE", "Server ${src.serverNumber} (${src.sourceName}): OK in ${tookMs}ms — DDL mp4, offered ${r.offeredHeight() ?: "?"}p (${DownloadLogs.sanitizeUrl(r.url)})" + (r.sizeBytes()?.let { " size=${formatSizeBytes(it, r.sizeIsEstimate())}" } ?: ""))
+                        }
+                        is ResolvedLink.Hls -> {
+                            DownloadLogs.log("RESOLVE", "Server ${src.serverNumber} (${src.sourceName}): OK in ${tookMs}ms — HLS master, offered ${r.offeredHeight() ?: "?"}p (${DownloadLogs.sanitizeUrl(r.masterPlaylistUrl)})" + (r.sizeBytes()?.let { " size=${formatSizeBytes(it, r.sizeIsEstimate())}" } ?: ""))
+                        }
+                        is ResolvedLink.Failed -> {
+                            DownloadLogs.log("RESOLVE", "Server ${src.serverNumber}: FAILED in ${tookMs}ms — ${r.message}")
+                        }
+                    }
+                    Triple(src, r, tookMs)
+                } catch (e: Exception) {
+                    val tookMs = System.currentTimeMillis() - startedMs
+                    DownloadLogs.log("RESOLVE", "Server ${src.serverNumber}: EXCEPTION in ${tookMs}ms — ${e.javaClass.simpleName}: ${e.message ?: ""}")
+                    Triple(src, ResolvedLink.Failed(friendlyDownloadError(e)), tookMs)
+                }
+            }
+        }
 
     suspend fun loadEpisodesWithFailover(
         candidates: List<EpisodeSource>,

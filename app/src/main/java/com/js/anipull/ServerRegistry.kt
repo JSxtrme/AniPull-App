@@ -23,7 +23,7 @@ object ServerRegistry {
         ServerDef(6, "Fast · 720p · Sub + Dub"),
         ServerDef(7, "Fast · 1080p · Sub + Dub"),
         ServerDef(8, "Soft subtitles · 1080p · Sub + Dub"),
-        ServerDef(9, "Soft subtitles · 1080p · Multi-language"),
+        ServerDef(9, "Hard-subbed · 1080p · Sub + Dub"),
         ServerDef(10, "Direct downloads · 1080p · Hard-subbed"),
     )
 
@@ -60,7 +60,9 @@ object ServerRegistry {
     // for server 3 — an already-obtained clearance, passed in as a
     // plain string; the engine never solves a challenge itself.
     // Unknown number -> null.
-    fun build(number: Int, paheCookie: String?, paheUa: String?): EpisodeSource? = when (number) {
+    // 2.0-dev2.32: `preferSoft` only steers server 9's leg pick
+    // (soft HD vs hard-sub); every other server ignores it.
+    fun build(number: Int, paheCookie: String?, paheUa: String?, preferSoft: Boolean = false): EpisodeSource? = when (number) {
         1 -> EpisodeSources.aniZone()
         2 -> EpisodeSources.justAnime()
         3 -> EpisodeSources.pahe(paheCookie, paheUa)
@@ -69,7 +71,7 @@ object ServerRegistry {
         6 -> EpisodeSources.aniWaves()
         7 -> EpisodeSources.anikoto()
         8 -> EpisodeSources.animeStream()
-        9 -> EpisodeSources.anv()
+        9 -> EpisodeSources.reanime(preferSoft)
         10 -> EpisodeSources.animeHeaven()
         else -> null
     }

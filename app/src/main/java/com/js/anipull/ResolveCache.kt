@@ -30,6 +30,7 @@ object ResolveCache {
         3 -> 90_000L // Pahe: m3u8 expires in 3-5 min
         2 -> 24 * 3600_000L // JustAnime: signed URLs live ~13 days
         5 -> 3600_000L // Nino 2: constructed URL, no inherent expiry
+        9 -> 300_000L // ReAnime: signed master URL, expiry unknown — 5 min
         else -> 600_000L // 10 min default
     }
 
@@ -207,6 +208,8 @@ object ResolveCache {
             put("master", link.masterPlaylistUrl)
             link.keyOverrideB64?.let { put("key", it) }
             link.ivOverrideB64?.let { put("iv", it) }
+            link.playlistKeyB64?.let { put("plkey", it) }
+            if (link.hardSubbed) put("hardsub", true)
             link.referer?.let { put("referer", it) }
             link.origin?.let { put("origin", it) }
             link.actualQuality?.let { put("aq", it) }
@@ -251,6 +254,8 @@ object ResolveCache {
                 actualQuality = aq,
                 estimatedSizeBytes = size,
                 sizeIsEstimate = sizeEst,
+                hardSubbed = e.optBoolean("hardsub", false),
+                playlistKeyB64 = e.optString("plkey", null).takeIf { !it.isNullOrEmpty() },
             )
             else -> null
         }
