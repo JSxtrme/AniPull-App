@@ -326,6 +326,17 @@ object EpisodeSources {
 // UNCHANGED: only exact-tier (offered >= requested) links ever
 // compete, so a below-quality DDL can never beat a
 // quality-meeting HLS.
+//
+// 2.0-dev2.31: BOUNDED batch wait. Phase 2 used to run to
+// completion, so in smallest-file mode one racer hanging in
+// blocking I/O (30–75 s, ignoring the 15 s attempt cap) held
+// the whole size check hostage, and the only candidate left
+// standing could be a bloated encode (Overgeared: 1.1 GB won
+// while the 114 MB server timed out). Now every multi-server
+// batch has a hard deadline (RESOLVE_BATCH_WAIT_MS), and the
+// smallest-file compare settles early once the best parked
+// exact is already a reasonable size — only an oversized or
+// unknown-size best waits the full deadline.
 object MultiSourceResolver {
     // 2.0-dev2.9: was 3 — batch [7,8,9] could not start until
     // batches 1-2 fully ended, so Server 8 waited up to ~30 s
@@ -345,6 +356,28 @@ object MultiSourceResolver {
     // the no-match case pays ~1–3 s extra, never the full 15 s
     // attempt cap on top of the fallback race.
     private const val RESOLVE_PHASE_WAIT_MS = 8_000L
+    // 2.0-dev2.31: hard deadline for a multi-server race batch
+    // that has no phase deadline (phase 2 / unphased). Before
+    // this, only phase 1 was bounded — phase 2 "ran to
+    // completion", and in smallest-file mode it waited for EVERY
+    // racer, including ones hanging 30–75 s in blocking I/O that
+    // ignores the 15 s attempt cap (Overgeared size check,
+    // 2026-12-15). 15 s matches the attempt cap's intent: a racer
+    // still out at the deadline is treated as timed out and the
+    // batch picks from what parked. Single-server batches (the
+    // Pahe-only phase B) keep running to completion — no race,
+    // nothing to bound, and Pahe's flow may legitimately run long.
+    private const val RESOLVE_BATCH_WAIT_MS = 15_000L
+    // 2.0-dev2.31: smallest-file early exit. Once the best parked
+    // exact is already a reasonable size (see
+    // goodSizeThresholdBytes) and this grace has passed — long
+    // enough for the fast servers to land — the compare settles
+    // instead of waiting out the deadline for a marginally
+    // smaller file. An oversized or unknown-size best NEVER
+    // settles early: it waits the full deadline, giving a slow
+    // small-file server (Nino 2 at ~11 s in the Overgeared log)
+    // its chance to beat a bloated encode.
+    private const val RESOLVE_SIZE_GRACE_MS = 5_000L
 
     suspend fun resolveWithFailover(
         candidates: List<EpisodeSource>,
@@ -634,6 +667,15 @@ object MultiSourceResolver {
     private fun pickLargestExact(candidates: List<ResolvedDownload>): ResolvedDownload? =
         candidates.maxByOrNull { it.link.sizeBytes() ?: Long.MIN_VALUE }
 
+    // 2.0-dev2.31: the "already a reasonable file" bar for the
+    // smallest-file early exit — 350 MB at 1080p (typical anime
+    // episodes run 100–250 MB; a bloated encode runs 800 MB+),
+    // scaled linearly with the requested height. A best parked
+    // exact at or under this settles the compare after the grace;
+    // anything over it waits the full batch deadline.
+    private fun goodSizeThresholdBytes(requestedHeight: Int): Long =
+        350L * 1024 * 1024 * requestedHeight.coerceIn(360, 1080) / 1080
+
     // 2.0-dev2.8: smallest-file mode only. An HLS link that proved
     // the EXACT requested height gets its size attached from its
     // OWN master playlist (estimateHlsSizeBytes — summed
@@ -882,8 +924,48 @@ object MultiSourceResolver {
         // 2.0-dev2.14: phase deadline — when set, the wait ends at
         // the deadline with whatever arrived (parked pools and
         // fallback tiers are still honoured by the caller).
-        var phaseTimedOut = false
-        while (pending.isNotEmpty() && winner == null && !phaseTimedOut) {
+        // 2.0-dev2.31: every multi-server batch is bounded now —
+        // phase 1 by its 8 s phase deadline, the rest by
+        // RESOLVE_BATCH_WAIT_MS — so a racer hanging in blocking
+        // I/O (which ignores the 15 s attempt cap) can no longer
+        // hold the batch, and with it the size check, hostage.
+        // Single-server batches stay unbounded (Pahe phase B).
+        val batchStartMs = System.currentTimeMillis()
+        val hardDeadlineMs = phaseDeadlineMs
+            ?: if (group.size > 1) batchStartMs + RESOLVE_BATCH_WAIT_MS else null
+        var waitEnded = false
+        // 2.0-dev2.31: smallest-file early exit (see
+        // RESOLVE_SIZE_GRACE_MS). Only a known-size best at or
+        // under the reasonable-size bar settles early; an
+        // oversized or unknown-size best waits the full deadline,
+        // so a slow small-file server still beats a bloated
+        // encode that arrived first.
+        fun bestKnownSizeBytes(): Long? =
+            exactCandidates.mapNotNull { it.link.sizeBytes() }.minOrNull()
+        fun sizeSettled(): Boolean = preferSmaller &&
+            (bestKnownSizeBytes()?.let { it <= goodSizeThresholdBytes(requestedHeight) } == true)
+        fun settleEarlyIfReady() {
+            if (!waitEnded && sizeSettled() &&
+                System.currentTimeMillis() - batchStartMs >= RESOLVE_SIZE_GRACE_MS
+            ) {
+                waitEnded = true
+                val best = pickSmallestExact(exactCandidates)
+                DownloadLogs.log(
+                    "RESOLVE",
+                    "size compare settled early — best parked exact is already " +
+                        "${best?.link?.sizeLabel() ?: "?"} (Server ${best?.serverNumber}), " +
+                        "not waiting on ${pending.size} slower racer(s)",
+                )
+            }
+        }
+        while (pending.isNotEmpty() && winner == null && !waitEnded) {
+            // Wake at the hard deadline — or at the grace point
+            // when the size compare has already settled, so a
+            // good early arrival doesn't wait out the deadline
+            // just because no further racer lands.
+            val wakeAtMs = hardDeadlineMs?.let { hard ->
+                if (sizeSettled()) minOf(hard, batchStartMs + RESOLVE_SIZE_GRACE_MS) else hard
+            }
             select<Unit> {
                 pending.forEach { d ->
                     d.onAwait { (src, r, tookMs) ->
@@ -1020,19 +1102,28 @@ object MultiSourceResolver {
                                 last = r
                             }
                         }
+                        // 2.0-dev2.31: a good-size exact landing
+                        // after the grace settles the compare now
+                        // instead of waiting out the deadline.
+                        settleEarlyIfReady()
                     }
                 }
-                // 2.0-dev2.14: bounded phase wait (see above). The
-                // timeout clause only exists when a deadline was
-                // passed; without one the race waits for every
-                // racer, as before.
-                phaseDeadlineMs?.let { deadline ->
-                    onTimeout(maxOf(1L, deadline - System.currentTimeMillis())) {
-                        phaseTimedOut = true
-                        DownloadLogs.log(
-                            "RESOLVE",
-                            "phase wait expired after ${RESOLVE_PHASE_WAIT_MS}ms — moving on with ${exactCandidates.size} exact candidate(s) parked, ${pending.size} racer(s) still out",
-                        )
+                // 2.0-dev2.31: bounded batch wait (see above).
+                // The wake is the hard deadline, or the grace
+                // point when the size compare has settled; a wake
+                // meeting neither condition just re-evaluates.
+                wakeAtMs?.let { wake ->
+                    onTimeout(maxOf(1L, wake - System.currentTimeMillis())) {
+                        if (hardDeadlineMs != null && System.currentTimeMillis() >= hardDeadlineMs) {
+                            waitEnded = true
+                            DownloadLogs.log(
+                                "RESOLVE",
+                                (if (phaseDeadlineMs != null) "phase wait expired after ${RESOLVE_PHASE_WAIT_MS}ms" else "batch wait deadline hit after ${RESOLVE_BATCH_WAIT_MS}ms") +
+                                    " — moving on with ${exactCandidates.size} exact candidate(s) parked, ${pending.size} racer(s) still out",
+                            )
+                        } else {
+                            settleEarlyIfReady()
+                        }
                     }
                 }
             }

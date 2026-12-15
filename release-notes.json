@@ -1,1 +1,1 @@
-{"features":[],"fixes":["Fixed the loading screen spots — they were showing as hard circles instead of soft blurs. They are now proper soft glowing spots that fade out at the edges, like the preview."]}
+{"features":[],"fixes":["Size checking is much faster now — it no longer waits on hanging servers, and it won't settle for a huge file while a normal-sized one might still arrive."]}
