@@ -5970,6 +5970,13 @@ private suspend fun sheetSizeLabelForLink(link: ResolvedLink, quality: String, a
 // the sheet). Only the confirm button pulls. Chip patterns reuse
 // DownloadSheet's OutlinedButton rows; no source names anywhere —
 // servers are "Server N" only, as everywhere else.
+// 2.0-dev2.35: compact under-tile size — "198" for MB (the GIF
+// shows bare MB numbers), "1.2G" for GB, estimate "~" kept.
+private fun tileSizeText(label: String?): String? {
+    if (label == null) return null
+    return label.removeSuffix(" MB").replace(" GB", "G").replace(" KB", "K")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EpisodeDownloadSheet(
@@ -5987,7 +5994,12 @@ private fun EpisodeDownloadSheet(
     onWarmSize: ((quality: String, audio: String, server: Int) -> Unit)? = null,
     // 2.0-dev2.34: live sweep states + opt-in compare-all.
     sweep: Map<Int, SweepResult> = emptyMap(),
-    onCompareAll: ((quality: String, audio: String, onResult: (Int, String?) -> Unit) -> Unit)? = null,
+    // 2.0-dev2.35: cached-at-open / settled notifications so the
+    // sweep shows "Ready" instead of a fake checking animation,
+    // and compare-all receives sweep-known sizes to show instantly.
+    onSweepCached: ((winner: Int?, sizeLabel: String?) -> Unit)? = null,
+    onSweepSettled: (() -> Unit)? = null,
+    onCompareAll: ((quality: String, audio: String, known: Map<Int, String>, onResult: (Int, String?) -> Unit) -> Unit)? = null,
 ) {
     var quality by remember(row.number) { mutableStateOf(initialQuality) }
     var audio by remember(row.number) { mutableStateOf(initialAudio) }
@@ -6021,8 +6033,10 @@ private fun EpisodeDownloadSheet(
     // starts one when none exists (await-first, below).
     // 2.0-dev2.34: winner chip + compare-all results.
     var winnerServer by remember(row.number) { mutableStateOf<Int?>(null) }
+    var sizeFromCache by remember(row.number) { mutableStateOf(false) }
     var compare by remember(row.number) { mutableStateOf<Map<Int, String?>?>(null) }
-    LaunchedEffect(quality, audio) { compare = null }
+    var compareGen by remember(row.number) { mutableStateOf(0) }
+    LaunchedEffect(quality, audio) { compare = null; compareGen++ }
     LaunchedEffect(quality, audio, server) {
         // 2.0-dev2.14: "ask" defaults leave quality/audio blank
         // until the user picks — no size to show, and no warm to
@@ -6035,6 +6049,10 @@ private fun EpisodeDownloadSheet(
         winnerServer = cached?.serverNumber
         val cachedLink = cached?.link
         if (cachedLink != null) {
+            // 2.0-dev2.35: already-known result — "Ready", winner
+            // tile filled, no pretend checking animation.
+            sizeFromCache = true
+            onSweepCached?.invoke(cached?.serverNumber, cachedLink.sizeLabel())
             cachedLink.sizeLabel()?.let { sheetSize = SheetSizeState.Known(it); return@LaunchedEffect }
             sheetSize = SheetSizeState.Checking
             sheetSizeLabelForLink(cachedLink, quality, audio)?.let { sheetSize = SheetSizeState.Known(it); return@LaunchedEffect }
@@ -6042,15 +6060,17 @@ private fun EpisodeDownloadSheet(
             return@LaunchedEffect
         }
         sheetSize = SheetSizeState.Checking
-        // 2.0-dev2.9: await-first — a warm for this combo is
-        // usually already in flight (sheet-open warm-all, or a
-        // list warm); starting another resolve here used to
-        // double the race this effect was about to wait for.
-        // Only start one when nothing is warming this combo.
-        if (!isResolveInFlight(title.id, row.number, audio, quality, server, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))) {
-            onWarmSize?.invoke(quality, audio, server)
-        }
+        sizeFromCache = false
+        // 2.0-dev2.35: always hand the combo to the warmer — it
+        // resets the sweep for THIS combo, coalesces with an
+        // in-flight feeding race, and gives the selected episode
+        // priority over background warms. (The old await-first
+        // skip left the sweep showing the previous combo.)
+        val comboQ = quality; val comboA = audio; val comboS = server
+        onWarmSize?.invoke(quality, audio, server)
         awaitInFlightResolve(title.id, row.number, audio, quality, server, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
+        if (quality != comboQ || audio != comboA || server != comboS) return@LaunchedEffect
+        onSweepSettled?.invoke()
         val landed = ResolveCache.lookup(context, title.id, row.number, audio, quality, server, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
         winnerServer = landed?.serverNumber
         val landedLink = landed?.link
@@ -6120,30 +6140,47 @@ private fun EpisodeDownloadSheet(
             // (every server's real size, tappable to pick).
             // Compare is opt-in because it resolves EVERY
             // server — the sweep below is the default view.
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
+            // 2.0-dev2.35: GIF-style size line — "Size  198 MB
+            // via Server 4" / "Size  checking servers…".
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    when (val sizeState = sheetSize) {
-                        is SheetSizeState.Known -> "Size: ${sizeState.label}"
-                        is SheetSizeState.Checking -> "Size: checking…"
-                        is SheetSizeState.Unknown -> "Size: couldn't check"
-                    },
-                    color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
+                Text("Size", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(14.dp))
+                when (val sizeState = sheetSize) {
+                    is SheetSizeState.Known -> {
+                        Text(sizeState.label, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        if (server == 0 && winnerServer != null) {
+                            Text("  via Server $winnerServer", color = Pink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    is SheetSizeState.Checking ->
+                        Text("checking servers…", color = TextMain, fontSize = 14.sp)
+                    is SheetSizeState.Unknown ->
+                        Text("couldn't check", color = Muted, fontSize = 14.sp)
+                }
+                Spacer(Modifier.weight(1f))
                 if (onCompareAll != null && quality.isNotBlank() && (audio == "Sub" || audio == "Dub")) {
                     Text(
                         if (compare == null) "Compare all" else "Comparing…",
-                        color = Pink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                            .border(1.dp, Pink.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(999.dp))
                             .clickable(enabled = compare == null) {
-                                compare = (1..11).associateWith { null }
-                                onCompareAll(quality, audio) { n, label ->
-                                    compare = (compare ?: emptyMap()) + (n to (label ?: "✕"))
+                                // 2.0-dev2.35: sweep-known sizes show
+                                // instantly; only unknown/failed
+                                // servers are resolved (forced).
+                                val known = sweep.entries.mapNotNull { (n, r) ->
+                                    (r as? SweepResult.Done)?.sizeLabel?.let { n to it }
+                                }.toMap()
+                                val gen = compareGen
+                                compare = (1..11).associateWith { known[it] }
+                                onCompareAll(quality, audio, known) { n, label ->
+                                    if (gen == compareGen) {
+                                        compare = (compare ?: emptyMap()) + (n to (label ?: "✕"))
+                                    }
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                     )
                 }
             }
@@ -6197,16 +6234,24 @@ private fun EpisodeDownloadSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Text("Server", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            // 2.0-dev2.34: animated sweep. The size check
-            // already auto-starts on episode tap — these chips
-            // are a window into that race, not a gate: checking
-            // chips pulse, landed chips settle (size in the
-            // status line), failed chips dim with ✕, and the
-            // winner fills pink. A manual pick pulses alone,
-            // proving the forced server is the only one tried.
+            Spacer(Modifier.height(12.dp))
+            // 2.0-dev2.35: GIF-style server tiles — all 11 visible
+            // in one row, MB under each as its result lands,
+            // checking tile = pink outline + pulsing dot, winner
+            // filled pink with its MB in pink. Tapping a tile
+            // forces that server; tapping Auto resets.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Server", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (server == 0) "Auto" else "Server $server only",
+                    color = Pink, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable { server = 0 }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             val sweepPulse = rememberInfiniteTransition(label = "sweep")
             val pulseAlpha by sweepPulse.animateFloat(
                 initialValue = 0.25f, targetValue = 1f,
@@ -6214,53 +6259,91 @@ private fun EpisodeDownloadSheet(
                 label = "sweepAlpha",
             )
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                (listOf(0 to "Auto") + (1..11).map { it to "Server $it" }).forEach { (n, label) ->
-                    val result = if (n == 0) null else sweep[n]
-                    val isWinner = n != 0 && winnerServer == n && server == 0
+                (1..11).forEach { n ->
+                    val result = sweep[n]
+                    val isWinner = winnerServer == n && server == 0 && sheetSize is SheetSizeState.Known
                     val filled = isWinner || server == n
-                    Box(
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(if (filled) Pink else Color.Transparent)
-                            .border(
-                                1.dp,
-                                when {
-                                    filled -> Pink
-                                    result is SweepResult.Checking -> Pink.copy(alpha = pulseAlpha)
-                                    result is SweepResult.Done -> Teal.copy(alpha = 0.7f)
-                                    else -> Color.White.copy(alpha = 0.18f)
-                                },
-                                RoundedCornerShape(999.dp),
-                            )
-                            .clickable { server = n }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    when {
+                                        filled -> Pink
+                                        result is SweepResult.Failed -> Color.White.copy(alpha = 0.02f)
+                                        else -> Color.White.copy(alpha = 0.05f)
+                                    },
+                                )
+                                .border(
+                                    1.5.dp,
+                                    when {
+                                        filled -> Pink
+                                        result is SweepResult.Checking -> Pink.copy(alpha = pulseAlpha)
+                                        result is SweepResult.Done -> Color.White.copy(alpha = 0.35f)
+                                        else -> Color.Transparent
+                                    },
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .clickable { server = n },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "$n",
+                                    color = when {
+                                        filled -> OnAccent
+                                        result is SweepResult.Failed -> Faint
+                                        result is SweepResult.Checking -> TextMain
+                                        result is SweepResult.Done -> TextMain
+                                        else -> Muted
+                                    },
+                                    fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                )
+                                if (result is SweepResult.Checking && !filled) {
+                                    Box(
+                                        Modifier.size(7.dp).clip(RoundedCornerShape(999.dp))
+                                            .background(Pink.copy(alpha = pulseAlpha)),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(3.dp))
                         Text(
-                            if (result is SweepResult.Failed && !filled) "$label ✕" else label,
-                            color = when {
-                                filled -> OnAccent
-                                result is SweepResult.Failed -> Faint
-                                result is SweepResult.Checking -> Pink
-                                else -> TextMain
+                            when (result) {
+                                is SweepResult.Done -> tileSizeText(result.sizeLabel) ?: "✓"
+                                is SweepResult.Failed -> "✕"
+                                is SweepResult.Checking -> "…"
+                                null -> ""
                             },
-                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            color = when {
+                                isWinner -> Pink
+                                result is SweepResult.Checking -> Pink
+                                result is SweepResult.Failed -> Faint
+                                else -> Muted
+                            },
+                            fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.height(15.dp),
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 when {
-                    winnerServer != null && server == 0 ->
-                        "Server $winnerServer won" + ((sweep[winnerServer] as? SweepResult.Done)?.sizeLabel?.let { " · $it" } ?: "")
-                    sweep.values.any { it is SweepResult.Checking } ->
-                        "Checking " + sweep.entries.filter { it.value is SweepResult.Checking }
-                            .sortedBy { it.key }.joinToString(", ") { "Server ${it.key}" } + "…"
-                    server != 0 -> "Only Server $server will be tried."
-                    else -> "Auto tries servers in order until one works."
+                    server != 0 -> "Using Server $server only"
+                    sheetSize is SheetSizeState.Checking -> "Checking all servers…"
+                    winnerServer != null && sizeFromCache ->
+                        "Ready · Server $winnerServer" + ((sheetSize as? SheetSizeState.Known)?.label?.let { " · $it" } ?: "")
+                    winnerServer != null ->
+                        "Best match · Server $winnerServer" + ((sheetSize as? SheetSizeState.Known)?.label?.let { " · $it" } ?: "")
+                    else -> "Auto picks the best match for your settings."
                 },
                 color = Muted, fontSize = 12.sp,
             )
@@ -6374,6 +6457,11 @@ private val warmResolvePermits = kotlinx.coroutines.sync.Semaphore(4)
 // stay useful after the sheet closes. Entries are removed on
 // completion; cancelSheetWarms cancels what is left.
 private val sheetWarms = java.util.concurrent.ConcurrentHashMap<String, MutableSet<kotlinx.coroutines.Deferred<ResolveAttempt?>>>()
+
+// 2.0-dev2.35: coalesce keys whose in-flight warm FEEDS the sheet
+// sweep. A silent list warm for the selected combo can't feed it,
+// so the sheet cancels and restarts that one as a feeding race.
+private val sweepFeedingKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
 // 2.0-dev2.6 (E): await a shared in-flight resolve for these
 // choices instead of starting a second one. Returns once the
@@ -6491,6 +6579,11 @@ private class EpisodeListState(
     // 2.0-dev2.34: sheet sweep states + first-download Wi-Fi
     // popup (pending action runs after the user's choice).
     var sweep by mutableStateOf<Map<Int, SweepResult>>(emptyMap())
+    // 2.0-dev2.35: sweep generation — only the current selected
+    // combo's callbacks may write the sweep; stale races (other
+    // combos, dismissed sheet) are dropped by generation check.
+    private var sweepGen = 0
+    private var sweepComboKey: String? = null
     private var lastWarmServer: Int? = null
     var showWifiPopup by mutableStateOf(false)
     private var pendingWifiAction: (() -> Unit)? = null
@@ -6642,12 +6735,17 @@ private class EpisodeListState(
     // runs behind warmResolvePermits (max 4 concurrent warms).
     // trackSheetKey non-null registers the deferred for
     // cancelSheetWarms (sheet warms only — list warms stay).
-    private fun startWarmResolve(key: String, trackSheetKey: String?, block: suspend () -> ResolveAttempt?) {
+    // 2.0-dev2.35: priority warms (the selected episode's combo)
+    // skip the permit queue entirely; returns the shared deferred
+    // so callers can await the selected race before warming more.
+    private fun startWarmResolve(key: String, trackSheetKey: String?, priority: Boolean = false, block: suspend () -> ResolveAttempt?): kotlinx.coroutines.Deferred<ResolveAttempt?> {
         val deferred = preResolveScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             var acquired = false
             try {
-                warmResolvePermits.acquire()
-                acquired = true
+                if (!priority) {
+                    warmResolvePermits.acquire()
+                    acquired = true
+                }
                 runCatching { block() }.getOrNull()
             } finally {
                 // Only release a permit that was actually taken:
@@ -6656,13 +6754,40 @@ private class EpisodeListState(
                 if (acquired) warmResolvePermits.release()
             }
         }
-        if (resolveInFlight.putIfAbsent(key, deferred) != null) return
+        val existing = resolveInFlight.putIfAbsent(key, deferred)
+        if (existing != null) return existing
         trackSheetKey?.let { sheetWarms.getOrPut(it) { java.util.concurrent.ConcurrentHashMap.newKeySet<kotlinx.coroutines.Deferred<ResolveAttempt?>>() } += deferred }
         deferred.invokeOnCompletion {
             resolveInFlight.remove(key, deferred)
+            sweepFeedingKeys.remove(key)
             trackSheetKey?.let { sheetWarms[it]?.remove(deferred) }
         }
         deferred.start()
+        return deferred
+    }
+
+    // 2.0-dev2.35: selected-episode priority — while the card is
+    // open, every other background warm (other episodes, other
+    // combos) is cancelled so the selected race runs at full
+    // speed and reports as soon as it returns. List warms resume
+    // on dismiss (onSheetDismiss).
+    private fun cancelOtherWarms(exceptKey: String) {
+        resolveInFlight.entries.filter { it.key != exceptKey }.forEach { it.value.cancel() }
+    }
+
+    // 2.0-dev2.35: cached result at open/combo-change — winner
+    // tile only, everything else neutral, no fake checking.
+    fun setSweepCached(winner: Int?, sizeLabel: String?) {
+        sweepGen++
+        sweepComboKey = null
+        sweep = winner?.let { mapOf(it to SweepResult.Done(sizeLabel)) } ?: emptyMap()
+    }
+
+    // 2.0-dev2.35: race settled — racers that never reported
+    // (cancelled by early settle) go neutral instead of pulsing
+    // forever.
+    fun settleSweep() {
+        sweep = sweep.filterValues { it !is SweepResult.Checking }
     }
 
     fun preResolveRow(row: EpisodeRow) {
@@ -6707,31 +6832,41 @@ private class EpisodeListState(
     // parameters come from the caller instead of the state's
     // defaults. Silent like preResolveRow: a failure changes
     // nothing, the sheet just shows no size.
-    fun warmSizeFor(row: EpisodeRow, quality: String, audio: String, server: Int) {
-        // 2.0-dev2.34: switching server chips cancels the old
-        // server's pending warms so slow ones (Server 3) don't
-        // clog the 4 warm slots, and resets the sweep chips to
-        // this combo's race pool.
+    // 2.0-dev2.35: feedSweep = this is the SELECTED combo. Only
+    // it resets/feeds the sweep (generation-guarded), runs with
+    // priority (no permit queue), and cancels other warms. Other
+    // combos warm silently behind the permit cap.
+    fun warmSizeFor(row: EpisodeRow, quality: String, audio: String, server: Int, feedSweep: Boolean = false): kotlinx.coroutines.Deferred<ResolveAttempt?> {
         if (lastWarmServer != null && lastWarmServer != server) cancelSheetWarms(row)
         lastWarmServer = server
-        sweep = raceCandidateNumbers(context, server, quality).associateWith { SweepResult.Checking }
-        // 2.0-dev2.9: via startWarmResolve (shared warm-starter,
-        // 4-permit cap); tracked per episode so dismissing the
-        // sheet can cancel it. A warm for this combo already in
-        // flight is a no-op (putIfAbsent) — the sheet's
-        // await-first check makes that the common path.
-        startWarmResolve(
-            resolveCoalesceKey(title.id, row.number, audio, quality, server, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context)),
-            trackSheetKey = "${title.id}|${row.number}",
-        ) {
+        val key = resolveCoalesceKey(title.id, row.number, audio, quality, server, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
+        var gen = -1
+        if (feedSweep) {
+            // Already feeding this exact combo (sheet effect +
+            // warmAll both ask) — keep its generation/callbacks.
+            if (key == sweepComboKey && key in sweepFeedingKeys) {
+                resolveInFlight[key]?.let { return it }
+            }
+            sweepComboKey = key
+            gen = ++sweepGen
+            sweep = raceCandidateNumbers(context, server, quality).associateWith { SweepResult.Checking }
+            // A silent warm for this combo can't feed the sweep —
+            // cancel and restart it as the feeding priority race.
+            if (key !in sweepFeedingKeys) resolveInFlight[key]?.cancel()
+            cancelOtherWarms(key)
+            sweepFeedingKeys += key
+        }
+        return startWarmResolve(key, trackSheetKey = "${title.id}|${row.number}", priority = feedSweep) {
             resolveOnly(
                 context, title, row.info.copy(audio = audioCode(audio)),
                 quality, serverOverride = server,
                 anilistId = row.anilistId, fromMediaIndex = row.fromMediaIndex,
                 listServer = if (row.fromMediaIndex) null else fallbackServer,
-                onRacerDone = { n, link ->
-                    sweep = sweep + (n to if (link is ResolvedLink.Failed) SweepResult.Failed
-                        else SweepResult.Done(link.sizeLabel()))
+                onRacerDone = if (!feedSweep) null else { n: Int, link: ResolvedLink ->
+                    if (gen == sweepGen) {
+                        sweep = sweep + (n to if (link is ResolvedLink.Failed) SweepResult.Failed
+                            else SweepResult.Done(link.sizeLabel()))
+                    }
                 },
             )
         }
@@ -6740,8 +6875,11 @@ private class EpisodeListState(
     // 2.0-dev2.34: Compare all — resolve EVERY server forced,
     // in parallel on the warm scope, reporting each real size
     // (null = couldn't fetch). Opt-in from the sheet only.
-    fun compareAll(row: EpisodeRow, quality: String, audio: String, onResult: (Int, String?) -> Unit) {
-        (1..11).forEach { n ->
+    // 2.0-dev2.35: sweep-known sizes are shown instantly by the
+    // sheet and passed as [known]; only unknown/failed servers
+    // are resolved here (forced, in parallel).
+    fun compareAll(row: EpisodeRow, quality: String, audio: String, known: Map<Int, String>, onResult: (Int, String?) -> Unit) {
+        (1..11).filter { it !in known }.forEach { n ->
             preResolveScope.launch {
                 val attempt = runCatching {
                     resolveOnly(
@@ -6800,20 +6938,42 @@ private class EpisodeListState(
     // Silent like preResolveRow: a failure changes nothing, the
     // sheet just shows no size for that combo.
     fun warmAllSheetCombos(row: EpisodeRow) {
-        // 2.0-dev2.14: a blank quality/audio (the "ask" default)
-        // warms at 1080p/Sub — a warm keyed "" would never be hit
-        // by the confirm, which resolves under the picked values.
         val q0 = quality.ifBlank { "1080" }
         val a0 = initialAudio.takeIf { it == "Sub" || it == "Dub" } ?: "Sub"
         val qualities = listOf("360", "480", "720", "1080")
         val otherAudio = if (a0 == "Sub") "Dub" else "Sub"
-        val ordered = buildList {
-            add(q0 to a0)
+        val others = buildList {
             qualities.filter { it != q0 }.forEach { add(it to a0) }
             add(q0 to otherAudio)
             qualities.filter { it != q0 }.forEach { add(it to otherAudio) }
         }
-        ordered.forEach { (q, a) -> warmSizeFor(row, q, a, initialServer) }
+        // 2.0-dev2.35: selected combo FIRST and alone (priority,
+        // sweep-feeding); the other combos warm silently only
+        // after it settles, so they never tax the size the user
+        // is waiting for. Cached opening combo: show Ready and
+        // warm the rest right away.
+        val cached = ResolveCache.lookup(context, title.id, row.number, a0, q0, initialServer, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
+        if (cached != null) {
+            setSweepCached(cached.serverNumber, cached.link.sizeLabel())
+            others.forEach { (q, a) -> warmSizeFor(row, q, a, initialServer) }
+            return
+        }
+        val selected = warmSizeFor(row, q0, a0, initialServer, feedSweep = true)
+        preResolveScope.launch {
+            runCatching { selected.await() }
+            if (confirmRow?.number == row.number) {
+                others.forEach { (q, a) -> warmSizeFor(row, q, a, initialServer) }
+            }
+        }
+    }
+
+    // 2.0-dev2.35: dismiss — cancel sheet warms, kill stale sweep
+    // callbacks, and resume the list warms the card pre-empted.
+    fun onSheetDismiss(row: EpisodeRow) {
+        cancelSheetWarms(row)
+        sweepGen++
+        onConfirmDismiss()
+        rows?.let { preResolveRows(it) }
     }
 
     // 2.0-dev2.9: cancel this episode's still-pending sheet warms
@@ -7422,11 +7582,8 @@ private fun EpisodeListDialogs(state: EpisodeListState) {
         // 2.0-dev2.3: pre-resolve when the sheet opens, so the link
         // is already cached by the time the user taps Download.
         androidx.compose.runtime.LaunchedEffect(row) {
-            state.preResolveRow(row)
-            // 2.0-dev2.9: warm every chip combo (4 qualities x
-            // Sub/Dub) now, so a chip tap hits the cache instead
-            // of starting a fresh multi-second race. The opening
-            // combo above coalesces with its twin inside.
+            // 2.0-dev2.35: selected combo races first with
+            // priority + sweep feed; other combos warm after.
             state.warmAllSheetCombos(row)
         }
         EpisodeDownloadSheet(
@@ -7438,11 +7595,13 @@ private fun EpisodeListDialogs(state: EpisodeListState) {
             initialQuality = if (state.prefs.getString("quality", "1080p") == "ask") "" else state.quality,
             initialAudio = if (state.prefs.getString("language", "Sub") == "ask") "" else state.initialAudio,
             initialServer = state.initialServer,
-            onDismiss = { state.cancelSheetWarms(row); state.onConfirmDismiss() },
+            onDismiss = { state.onSheetDismiss(row) },
             onConfirm = { q, a, s -> state.onConfirm(q, a, s) },
-            onWarmSize = { q, a, s -> state.warmSizeFor(row, q, a, s) },
+            onWarmSize = { q, a, s -> state.warmSizeFor(row, q, a, s, feedSweep = true) },
             sweep = state.sweep,
-            onCompareAll = { q, a, cb -> state.compareAll(row, q, a, cb) },
+            onSweepCached = { w, label -> state.setSweepCached(w, label) },
+            onSweepSettled = { state.settleSweep() },
+            onCompareAll = { q, a, known, cb -> state.compareAll(row, q, a, known, cb) },
         )
     }
 }

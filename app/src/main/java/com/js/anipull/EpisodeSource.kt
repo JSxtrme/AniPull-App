@@ -624,7 +624,7 @@ object MultiSourceResolver {
                 else -> exactCandidates
             }
             val best = when {
-                preferSmaller -> pickSmallestExact(pool)
+                preferSmaller -> pickSmallestExact(pool, qualityHeight(quality))
                 preferLargest -> pickLargestExact(pool)
                 else -> pool.firstOrNull()
             }
@@ -730,8 +730,23 @@ object MultiSourceResolver {
     // list order: earlier batch first, earlier arrival within a
     // batch first. A tie on equal known sizes likewise keeps the
     // earlier arrival.
-    private fun pickSmallestExact(candidates: List<ResolvedDownload>): ResolvedDownload? =
-        candidates.minByOrNull { it.link.sizeBytes() ?: Long.MAX_VALUE }
+    // 2.0-dev2.35: an unknown-size exact beats a known-HUGE exact
+    // (>450 MB at 1080p, scaled by height — JS log 2026-12-16: a
+    // ~931 MB Server 8 file won smallest mode only because the
+    // ~158 MB Server 4 file's size was unknown). A known size at
+    // or under the huge bar still beats unknown, smallest first.
+    private fun pickSmallestExact(candidates: List<ResolvedDownload>, requestedHeight: Int): ResolvedDownload? {
+        val smallestKnown = candidates.filter { it.link.sizeBytes() != null }
+            .minByOrNull { it.link.sizeBytes()!! }
+        val hugeBytes = 450L * 1024 * 1024 * requestedHeight.coerceIn(360, 1080) / 1080
+        if (smallestKnown != null && smallestKnown.link.sizeBytes()!! > hugeBytes) {
+            candidates.firstOrNull { it.link.sizeBytes() == null }?.let {
+                DownloadLogs.log("RESOLVE", "smallest-file mode: Server ${it.serverNumber} (size unknown) beats known-huge Server ${smallestKnown.serverNumber} (${smallestKnown.link.sizeLabel()})")
+                return it
+            }
+        }
+        return smallestKnown ?: candidates.firstOrNull()
+    }
 
     // 2.0-dev2.14: largest-file mode — the mirror of
     // pickSmallestExact. Unknown-size candidates sort last (a
@@ -1005,7 +1020,7 @@ object MultiSourceResolver {
                 (tinyBest || !hardStillOut || elapsed >= RESOLVE_SIZE_GRACE_MS + 4_000L)
             ) {
                 waitEnded = true
-                val best = pickSmallestExact(exactCandidates)
+                val best = pickSmallestExact(exactCandidates, requestedHeight)
                 DownloadLogs.log(
                     "RESOLVE",
                     "size compare settled early — best parked exact is already " +
@@ -1197,7 +1212,7 @@ object MultiSourceResolver {
                 // fallback-kind exact waiting for a preferred
                 // one) and the largest-file mode.
                 val batchBest = when {
-                    preferSmaller -> pickSmallestExact(exactCandidates)
+                    preferSmaller -> pickSmallestExact(exactCandidates, requestedHeight)
                     preferLargest -> pickLargestExact(exactCandidates)
                     else -> exactCandidates.firstOrNull()
                 }
@@ -1268,9 +1283,24 @@ object MultiSourceResolver {
                         11 -> maxOf(attemptTimeoutMs, 28_000L)
                         else -> attemptTimeoutMs
                     }
-                    val raw = withTimeoutOrNull(capMs) {
-                        src.resolveEpisode(title, anilistId, number, audio, quality)
-                    } ?: ResolvedLink.Failed("Server ${src.serverNumber} timed out.")
+                    // 2.0-dev2.35: the cap must ABANDON the attempt,
+                    // not wrap it — withTimeoutOrNull around
+                    // blocking I/O only returns once the I/O does
+                    // (Server 3 ran 10-14 s against its 10 s cap).
+                    // The attempt runs as a child async; on cap we
+                    // cancel and move on, its thread finishes in
+                    // the background and the result is discarded.
+                    // Enrich/size-attach are inside the cap too.
+                    val attempt = async {
+                        val rawLink = src.resolveEpisode(title, anilistId, number, audio, quality)
+                        val enrichedLink = enrichLink(rawLink)
+                        if (preferSmaller || preferLargest) attachExactHlsSizeIfNeeded(enrichedLink, quality, audio, requestedHeight) else enrichedLink
+                    }
+                    val r = withTimeoutOrNull(capMs) { attempt.await() } ?: run {
+                        attempt.cancel()
+                        DownloadLogs.log("RESOLVE", "Server ${src.serverNumber}: attempt cap ${capMs}ms hit — abandoned")
+                        ResolvedLink.Failed("Server ${src.serverNumber} timed out.")
+                    }
                     // 2.0-dev2.6: probe an unknown-quality link now —
                     // a 360p file hiding behind an unknown label is
                     // parked below, never crowned. Known links are
@@ -1285,8 +1315,6 @@ object MultiSourceResolver {
                     // caches make a re-tap's master fetch usually
                     // free; a failed estimate just leaves the size
                     // unknown.
-                    val enriched = enrichLink(raw)
-                    val r = if (preferSmaller || preferLargest) attachExactHlsSizeIfNeeded(enriched, quality, audio, requestedHeight) else enriched
                     val tookMs = System.currentTimeMillis() - startedMs
                     when (r) {
                         is ResolvedLink.DirectMp4 -> {

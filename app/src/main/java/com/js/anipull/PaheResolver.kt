@@ -180,6 +180,9 @@ internal class PaheEpisodeSource(
             episodes.sortBy { it.number }
             EpisodeResult.Loaded(episodes, incomplete)
         } catch (e: Exception) {
+            // 2.0-dev2.35: the friendly message hid WHY (JS log
+            // 2026-12-16: generic failures, no reason). Log it.
+            DownloadLogs.log("RESOLVE", "Server 3: episode list exception ${e.javaClass.simpleName}: ${e.message ?: ""} (clearance ${if (clearanceCookie.isNullOrBlank()) "absent" else "stored"})")
             EpisodeResult.Failed(friendlyEpisodeListError(e))
         }
     }
@@ -496,7 +499,10 @@ internal class PaheEpisodeSource(
             }
             is EpisodeResult.SourcePending ->
                 ResolvedLink.Failed("The session is not ready — try again in a moment.")
-            is EpisodeResult.Failed -> ResolvedLink.Failed(result.message)
+            is EpisodeResult.Failed -> {
+                DownloadLogs.log("RESOLVE", "Server 3: episode list failed — ${result.message} (clearance stored)")
+                ResolvedLink.Failed(result.message)
+            }
         }
     }
 
@@ -540,6 +546,7 @@ internal class PaheEpisodeSource(
                 ?: return ResolvedLink.Failed("Could not extract a stream link — the source may have changed its player.")
             ResolvedLink.Hls(m3u8, actualQuality = chosen?.resolution ?: variants.firstOrNull()?.resolution)
         } catch (e: Exception) {
+            DownloadLogs.log("RESOLVE", "Server 3: resolve exception ${e.javaClass.simpleName}: ${e.message ?: ""} (clearance ${if (clearanceCookie.isNullOrBlank()) "absent" else "stored"})")
             ResolvedLink.Failed(friendlyDownloadError(e))
         }
     }
