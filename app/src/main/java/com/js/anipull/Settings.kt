@@ -501,6 +501,12 @@ fun SourcesSettingsPage() {
     var testingServers by remember { mutableStateOf(false) }
     var serverHealth by remember { mutableStateOf<Map<Int, HealthResult>>(emptyMap()) }
     var testSummary by remember { mutableStateOf<String?>(null) }
+    // 2.0-dev2.33 TEMPORARY: manual Server 3 clearance button
+    // (JS's ask) — opens the visible check dialog, which stores
+    // the cookie and auto-closes the moment it lands. Remove
+    // once clearance stops needing a manual nudge.
+    var showClearanceDialog by remember { mutableStateOf(false) }
+    var clearanceStatus by remember { mutableStateOf(clearanceStatusText(ctx)) }
     fun runServerTest() {
         if (testingServers) return
         settingsScope.launch {
@@ -668,6 +674,47 @@ fun SourcesSettingsPage() {
             }
         }
     }
+    Spacer(Modifier.height(20.dp))
+    SettingsSectionLabel("SERVER 3 CHECK (TEMPORARY)")
+    SettingsCard {
+        Column(modifier = Modifier.padding(vertical = 12.dp)) {
+            Text("Server 3 clearance", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Server 3 sometimes wants a human check before it answers. Tap below, tap the checkbox if one appears — this closes by itself the moment the check passes, and Server 3 then joins downloads normally for a while.",
+                color = Muted, fontSize = 13.sp, lineHeight = 19.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            Box(
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Pink)
+                    .clickable { showClearanceDialog = true }
+                    .padding(horizontal = 18.dp, vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Clear Server 3 now", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(clearanceStatus, color = Faint, fontSize = 12.sp)
+        }
+    }
+    if (showClearanceDialog) {
+        ClearanceWebViewDialog(
+            onDone = {
+                showClearanceDialog = false
+                clearanceStatus = clearanceStatusText(ctx)
+            },
+            onCancel = { showClearanceDialog = false },
+        )
+    }
+}
+
+// 2.0-dev2.33 TEMPORARY: one-line stored-clearance status for
+// the Sources button above. Never shows the cookie itself.
+private fun clearanceStatusText(ctx: Context): String {
+    val stored = CloudflareClearance.loadStored(ctx) ?: return "No clearance stored right now."
+    val ageMin = (System.currentTimeMillis() - stored.mintedAtMs) / 60_000
+    val leftMin = (CloudflareClearance.CLEARANCE_TTL_MS / 60_000 - ageMin).coerceAtLeast(0)
+    return "Clearance stored — good for about $leftMin more min."
 }
 
 // 2.0-dev2.14: one tri-state radio row — a pink-ringed circle

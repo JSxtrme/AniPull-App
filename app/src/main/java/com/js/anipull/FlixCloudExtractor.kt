@@ -4,9 +4,8 @@ import android.util.Base64
 import org.json.JSONObject
 import java.security.MessageDigest
 import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
+import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 // 2.0-dev2.32 — FlixCloud embed extraction (Server 9's upstream).
@@ -85,13 +84,17 @@ internal object FlixCloudExtractor {
         val seedNumByte = (seed.substring(0, 8).toLong(16) and 0xFF).toInt()
         val wasmOut = runDecrypt(wasm, fragment, keyFragment, tokenBytes, seedNumByte)
 
-        // PBKDF2-HMAC-SHA256 (1000 iters, salt = seed). Java's
-        // PBEKeySpec takes chars; each char's low 8 bits are the
-        // password byte, so unsigned byte values round-trip.
-        val password = CharArray(wasmOut.size) { (wasmOut[it].toInt() and 0xFF).toChar() }
-        val derived = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-            .generateSecret(PBEKeySpec(password, seed.toByteArray(Charsets.UTF_8), 1000, 256))
-            .encoded
+        // PBKDF2-HMAC-SHA256 (1000 iters, salt = seed), computed
+        // MANUALLY over the raw password bytes. 2.0-dev2.33 fix:
+        // the dev2.32 port fed the bytes through PBEKeySpec's
+        // char[] password — desktop Java truncates each char to
+        // its low byte, but Android's provider UTF-8-encodes
+        // chars, so every byte >= 128 became two bytes and the
+        // derived AES key was garbage (phone log 2026-12-16:
+        // BadPaddingException BAD_DECRYPT on every leg, while
+        // the Python proof extracted fine). Manual HMAC over
+        // bytes has no provider encoding to get wrong.
+        val derived = pbkdf2HmacSha256(wasmOut, seed.toByteArray(Charsets.UTF_8), 1000, 32)
         for (i in derived.indices) {
             derived[i] = (derived[i].toInt() xor seed[i % seed.length].code).toByte()
         }
@@ -106,6 +109,42 @@ internal object FlixCloudExtractor {
             (entry as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v }
         } ?: emptyList()
         return Result(url, playlistKey, subtitles)
+    }
+
+    // PBKDF2-HMAC-SHA256 over raw bytes (RFC 8018): one block is
+    // enough for a 32-byte key, but the loop stays general.
+    private fun pbkdf2HmacSha256(
+        password: ByteArray,
+        salt: ByteArray,
+        iterations: Int,
+        dkLen: Int,
+    ): ByteArray {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(password, "HmacSHA256"))
+        val out = ByteArray(dkLen)
+        var produced = 0
+        var block = 1
+        while (produced < dkLen) {
+            mac.reset()
+            mac.update(salt)
+            var u = mac.doFinal(
+                byteArrayOf(
+                    (block ushr 24).toByte(), (block ushr 16).toByte(),
+                    (block ushr 8).toByte(), block.toByte(),
+                ),
+            )
+            val t = u.copyOf()
+            repeat(iterations - 1) {
+                mac.reset()
+                u = mac.doFinal(u)
+                for (i in t.indices) t[i] = (t[i].toInt() xor u[i].toInt()).toByte()
+            }
+            val take = minOf(t.size, dkLen - produced)
+            t.copyInto(out, produced, 0, take)
+            produced += take
+            block++
+        }
+        return out
     }
 
     // Playlist bodies arrive Base64+XOR(playlist key) instead of

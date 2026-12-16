@@ -7563,7 +7563,7 @@ private fun RowScope.EpisodeGridCell(
 // from the native store and never asks again until it expires.
 // Back / outside-tap / Cancel all dismiss without claiming success.
 @Composable
-private fun ClearanceWebViewDialog(onDone: () -> Unit, onCancel: () -> Unit) {
+internal fun ClearanceWebViewDialog(onDone: () -> Unit, onCancel: () -> Unit) {
     // 2.0-dev1.4: Done used to harvest blind — the user could tap
     // it while Cloudflare was still verifying, and the app would
     // reload with a dead session and fail again (the Retry loop
@@ -7586,7 +7586,9 @@ private fun ClearanceWebViewDialog(onDone: () -> Unit, onCancel: () -> Unit) {
     }
     LaunchedEffect(Unit) {
         while (!finished) {
-            kotlinx.coroutines.delay(500)
+            // 2.0-dev2.33: 250 ms poll — the dialog closes the
+            // moment the cookie lands, no perceptible lag.
+            kotlinx.coroutines.delay(250)
             if (tryFinish()) break
         }
     }
