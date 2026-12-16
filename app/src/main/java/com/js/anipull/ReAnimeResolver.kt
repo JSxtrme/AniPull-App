@@ -1,6 +1,8 @@
 package com.js.anipull
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -392,12 +394,23 @@ internal class ReAnimeEpisodeSource(
         val totalDuration = durations.sum()
         if (segmentUris.isEmpty() || totalDuration <= 0) return null
         val n = segmentUris.size
-        val sampleIdx = sortedSetOf(0, n / 2, n - 1)
+        val sampleIdx = sortedSetOf(0, n / 2, n - 1).filter { durations[it] > 0 }
+        // 2.0-dev2.34: sample in PARALLEL — sequential HEADs
+        // (each up to the 8 s fetch timeout, Range fallback
+        // doubling it) ate the whole attempt budget and the
+        // H-SUB leg got cancelled size-unknown (dev2.33 phone
+        // test). Three concurrent probes cost one round-trip.
+        val sizes = coroutineScope {
+            sampleIdx.map { idx ->
+                async {
+                    Pair(idx, segmentSize(resolveUrl(mediaUrl, segmentUris[idx]), headers))
+                }
+            }.map { it.await() }
+        }
         var sampledBytes = 0L
         var sampledDuration = 0.0
-        for (idx in sampleIdx) {
-            if (durations[idx] <= 0) continue
-            val size = segmentSize(resolveUrl(mediaUrl, segmentUris[idx]), headers) ?: continue
+        for ((idx, size) in sizes) {
+            if (size == null) continue
             sampledBytes += size
             sampledDuration += durations[idx]
         }

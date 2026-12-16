@@ -338,13 +338,14 @@ object DownloadLogs {
         1 -> "AniZone"
         2 -> "JustAnime"
         3 -> "AnimePahe"
-        4 -> "AniPm"
+        4 -> "AniDap" // 2.0-dev2.34: replaces AniPm
         5 -> "Nino2"
         6 -> "AniWaves"
         7 -> "Anikoto"
         8 -> "AnimeStream"
         9 -> "ReAnime"
         10 -> "AnimeHeaven"
+        11 -> "AniVault"
         else -> "unknown"
     }
 

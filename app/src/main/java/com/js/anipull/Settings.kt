@@ -538,7 +538,7 @@ fun SourcesSettingsPage() {
     }
     val subsMode = when { preferDirect -> "hard"; preferSoft -> "soft"; else -> "both" }
     val sizeMode = when { preferSmaller -> "smallest"; preferLargest -> "best"; else -> "fastest" }
-    Text("What every download should be — quality, language, subs, and size. The same file comes in different sizes from 10 sources, so these pick what the race grabs first.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+    Text("What every download should be — quality, language, subs, and size. The same file comes in different sizes from 11 sources, so these pick what the race grabs first.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
     Spacer(Modifier.height(20.dp))
     SettingsSectionLabel("QUALITY & LANGUAGE")
     SettingsCard {
@@ -625,8 +625,9 @@ fun SourcesSettingsPage() {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                if (preferredServer == 0) "Auto tries servers in your Sources order below until one works. Pick a server to always try it first — the rest still back it up if it fails. A single download can still override this in its sheet."
-                else ServerRegistry.description(preferredServer),
+                // 2.0-dev2.34: a picked server is FORCED now.
+                if (preferredServer == 0) "Auto tries servers in your Sources order below until one works. Pick a server and only that server is tried. A single download can still override this in its sheet."
+                else "Only Server $preferredServer will be tried — ${ServerRegistry.description(preferredServer)}",
                 color = Faint, fontSize = 12.sp,
             )
         }
@@ -712,9 +713,10 @@ fun SourcesSettingsPage() {
 // the Sources button above. Never shows the cookie itself.
 private fun clearanceStatusText(ctx: Context): String {
     val stored = CloudflareClearance.loadStored(ctx) ?: return "No clearance stored right now."
-    val ageMin = (System.currentTimeMillis() - stored.mintedAtMs) / 60_000
-    val leftMin = (CloudflareClearance.CLEARANCE_TTL_MS / 60_000 - ageMin).coerceAtLeast(0)
-    return "Clearance stored — good for about $leftMin more min."
+    // 2.0-dev2.34: long-trust — report days, not minutes.
+    val ageDays = (System.currentTimeMillis() - stored.mintedAtMs) / 86_400_000
+    val leftDays = (CloudflareClearance.CLEARANCE_TTL_MS / 86_400_000 - ageDays).coerceAtLeast(0)
+    return "Clearance stored — trusted until Server 3 rejects it (about $leftDays more days max)."
 }
 
 // 2.0-dev2.14: one tri-state radio row — a pink-ringed circle

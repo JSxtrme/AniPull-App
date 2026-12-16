@@ -260,13 +260,14 @@ object EpisodeSources {
 
     fun aniZone(): EpisodeSource = AniZoneEpisodeSource()
     fun justAnime(): EpisodeSource = JustAnimeEpisodeSource()
-    fun aniPm(): EpisodeSource = AniPmEpisodeSource()
+    fun aniDap(): EpisodeSource = AniDapEpisodeSource()
     fun nino2(): EpisodeSource = Nino2EpisodeSource()
     fun aniWaves(): EpisodeSource = AniWavesEpisodeSource()
     fun anikoto(): EpisodeSource = AnikotoEpisodeSource()
     fun animeStream(): EpisodeSource = AnimeStreamEpisodeSource()
     fun reanime(preferSoft: Boolean = false): EpisodeSource = ReAnimeEpisodeSource(preferSoft)
     fun animeHeaven(): EpisodeSource = AnimeHeavenEpisodeSource()
+    fun aniVault(): EpisodeSource = AniVaultEpisodeSource()
 }
 
 // Try candidates in priority order. 2.0-dev2.7: the win tier is
@@ -391,6 +392,10 @@ object MultiSourceResolver {
     // small-file server (Nino 2 at ~11 s in the Overgeared log)
     // its chance to beat a bloated encode.
     private const val RESOLVE_SIZE_GRACE_MS = 5_000L
+    // 2.0-dev2.34: servers whose links are hard-subbed (DDL or
+    // HLS) — the hard-subs phase-1 pool and the size-settle
+    // guard both key off this one set.
+    private val HARD_SUB_SERVERS = setOf(2, 3, 4, 9, 10, 11)
 
     suspend fun resolveWithFailover(
         candidates: List<EpisodeSource>,
@@ -418,6 +423,11 @@ object MultiSourceResolver {
         // preferSmaller. The race waits, compares sizes, and the
         // biggest known-size exact wins. Same parking rules.
         preferLargest: Boolean = false,
+        // 2.0-dev2.34: per-racer result callback for the sheet's
+        // animated server sweep — fires as each racer lands
+        // (link or Failed), so chips settle live. Pure UI feed;
+        // winner logic never reads it.
+        onRacerDone: ((Int, ResolvedLink) -> Unit)? = null,
     ): ResolvedDownload {
         // 2.0-dev1.9 TEMPORARY download diagnostics: every resolve
         // attempt is logged (server number, result/error, latency)
@@ -490,9 +500,15 @@ object MultiSourceResolver {
         val preferSoftMode = preferSoft && !preferDirect
         val phased = preferDirectMode || preferSoftMode
         val groups: List<List<EpisodeSource>> = when {
+            // 2.0-dev2.34: hard phase 1 is every HARD-SUB server,
+            // not just the DDL pair — Servers 3/4/9/11 return
+            // hard-subbed HLS and used to sit held behind the 8 s
+            // phase wait, which is how Server 9's H-SUB kept
+            // getting cancelled before it could land. The pool
+            // pick still prefers a direct file inside the phase.
             preferDirectMode -> listOf(
-                candidates.filter { it.serverNumber == 2 || it.serverNumber == 10 },
-                candidates.filter { it.serverNumber != 2 && it.serverNumber != 10 },
+                candidates.filter { it.serverNumber in HARD_SUB_SERVERS },
+                candidates.filter { it.serverNumber !in HARD_SUB_SERVERS },
             ).filter { it.isNotEmpty() }
             preferSoftMode -> listOf(
                 candidates.filter { it.serverNumber != 10 },
@@ -528,7 +544,13 @@ object MultiSourceResolver {
         }
         for ((groupIndex, group) in groups.withIndex()) {
             val isPhase1 = phased && groupIndex == 0
-            val phaseDeadlineMs = if (isPhase1) System.currentTimeMillis() + RESOLVE_PHASE_WAIT_MS else null
+            // 2.0-dev2.34: Server 11's resolve legitimately runs
+            // ~11-20 s; an 8 s phase deadline would cut it off
+            // every time, so a phase containing it waits longer.
+            // The size-settle early exit still ends the wait the
+            // moment a good-size exact is parked past the grace.
+            val phaseWaitMs = if (group.any { it.serverNumber == 11 }) 22_000L else RESOLVE_PHASE_WAIT_MS
+            val phaseDeadlineMs = if (isPhase1) System.currentTimeMillis() + phaseWaitMs else null
             if (isPhase1) DownloadLogs.log(
                 "RESOLVE",
                 "phased race: phase 1 = servers ${group.map { it.serverNumber }} (${if (preferDirectMode) "DDL first" else "HLS first"}), " +
@@ -541,7 +563,7 @@ object MultiSourceResolver {
                 group.forEach { onAttempt?.invoke(it.serverNumber) }
                 heldPhase2 = null
             }
-            val result = raceGroup(group, title, anilistId, number, audio, quality, onAttempt, preferSmaller, preferDirectMode, preferSoftMode, preferLargest, phaseDeadlineMs, preLaunched)
+            val result = raceGroup(group, title, anilistId, number, audio, quality, onAttempt, preferSmaller, preferDirectMode, preferSoftMode, preferLargest, phaseDeadlineMs, preLaunched, onRacerDone)
             last = result.last
             if (result.winner != null) {
                 heldPhase2?.forEach { it.cancel() }
@@ -911,6 +933,7 @@ object MultiSourceResolver {
         // at the phase decision, so the post-decision budget is
         // exactly what the sequential phases gave it.
         preLaunched: List<Deferred<Triple<EpisodeSource, ResolvedLink, Long>>>? = null,
+        onRacerDone: ((Int, ResolvedLink) -> Unit)? = null,
     ): RaceResult {
         val requestedHeight = qualityHeight(quality)
         val floor = qualityFloorFor(requestedHeight)
@@ -950,8 +973,11 @@ object MultiSourceResolver {
         // hold the batch, and with it the size check, hostage.
         // Single-server batches stay unbounded (Pahe phase B).
         val batchStartMs = System.currentTimeMillis()
+        // 2.0-dev2.34: same Server 11 allowance for the batch
+        // deadline (its resolve runs ~11-20 s by design).
+        val batchWaitMs = if (group.any { it.serverNumber == 11 }) 25_000L else RESOLVE_BATCH_WAIT_MS
         val hardDeadlineMs = phaseDeadlineMs
-            ?: if (group.size > 1) batchStartMs + RESOLVE_BATCH_WAIT_MS else null
+            ?: if (group.size > 1) batchStartMs + batchWaitMs else null
         var waitEnded = false
         // 2.0-dev2.31: smallest-file early exit (see
         // RESOLVE_SIZE_GRACE_MS). Only a known-size best at or
@@ -964,8 +990,19 @@ object MultiSourceResolver {
         fun sizeSettled(): Boolean = preferSmaller &&
             (bestKnownSizeBytes()?.let { it <= goodSizeThresholdBytes(requestedHeight) } == true)
         fun settleEarlyIfReady() {
-            if (!waitEnded && sizeSettled() &&
-                System.currentTimeMillis() - batchStartMs >= RESOLVE_SIZE_GRACE_MS
+            // 2.0-dev2.34: don't settle while a hard-sub server
+            // is still proving — its whole point is a smaller
+            // file than the parked best (Server 9 H-SUB was
+            // cancelled at ~5.1 s this way). Bounded: at most
+            // 4 s past the grace, and never when the parked
+            // best is already tiny (<=200 MB at 1080p scaled).
+            val elapsed = System.currentTimeMillis() - batchStartMs
+            val hardStillOut = pending.size < deferreds.size &&
+                group.any { it.serverNumber in HARD_SUB_SERVERS && it.serverNumber !in arrivedNumbers }
+            val tinyBest = (bestKnownSizeBytes() ?: Long.MAX_VALUE) <=
+                200L * 1024 * 1024 * requestedHeight.coerceIn(360, 1080) / 1080
+            if (!waitEnded && sizeSettled() && elapsed >= RESOLVE_SIZE_GRACE_MS &&
+                (tinyBest || !hardStillOut || elapsed >= RESOLVE_SIZE_GRACE_MS + 4_000L)
             ) {
                 waitEnded = true
                 val best = pickSmallestExact(exactCandidates)
@@ -990,6 +1027,7 @@ object MultiSourceResolver {
                     d.onAwait { (src, r, tookMs) ->
                         pending.remove(d)
                         arrivedNumbers += src.serverNumber
+                        onRacerDone?.invoke(src.serverNumber, r)
                         when (r) {
                             is ResolvedLink.DirectMp4, is ResolvedLink.Hls -> {
                                 val offered = r.offeredHeight()
@@ -1219,7 +1257,18 @@ object MultiSourceResolver {
                 onAttempt?.invoke(src.serverNumber)
                 val startedMs = System.currentTimeMillis()
                 try {
-                    val raw = withTimeoutOrNull(attemptTimeoutMs) {
+                    // 2.0-dev2.34: per-server attempt caps.
+                    // Server 3 with a stored clearance used to
+                    // hang 18-33 s inside every race; cap it at
+                    // 10 s so it can't stall size checks.
+                    // Server 11's resolve runs ~11-20 s by
+                    // design and gets room to land.
+                    val capMs = when (src.serverNumber) {
+                        3 -> minOf(attemptTimeoutMs, 10_000L)
+                        11 -> maxOf(attemptTimeoutMs, 28_000L)
+                        else -> attemptTimeoutMs
+                    }
+                    val raw = withTimeoutOrNull(capMs) {
                         src.resolveEpisode(title, anilistId, number, audio, quality)
                     } ?: ResolvedLink.Failed("Server ${src.serverNumber} timed out.")
                     // 2.0-dev2.6: probe an unknown-quality link now —

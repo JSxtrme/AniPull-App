@@ -6,12 +6,29 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicLong
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.UnknownHostException
@@ -185,120 +202,478 @@ suspend fun checkForUpdate(context: Context, channel: String = updateChannel(con
     catch (e: Exception) { UpdateCheckResult.Failed(e.message ?: "Check failed") }
 }
 
+// ---- 2.0-dev2.34: parallel chunks + sheet-proof state ------------
+// JS's update download crawled: one connection to GitHub's
+// release-assets host throttles (~1.9 MB/s measured) even on a
+// fast line, and Range requests ARE supported there (206
+// verified), so the APK now downloads in 4 parallel range
+// chunks when the server allows it. And the download state
+// used to live in UpdateSheet's composition — dismissing the
+// sheet orphaned the download with no progress anywhere, and
+// reopening forced a re-check + restart from scratch. State
+// now lives in UpdateDownloader (process-wide, StateFlow —
+// the same pattern as DownloadEngine.jobs), the work runs in
+// an application scope that survives sheet dismissal, and
+// reopening the sheet just reattaches to the live state.
+
+sealed class UpdateDownloadState {
+    object Idle : UpdateDownloadState()
+    /** phase = honest connection label ("Contacting GitHub…" /
+     *  "Redirecting to download server…" / "Starting download…"
+     *  / "Retrying…") shown until bytes flow; totalBytes = -1
+     *  while unknown. */
+    data class Downloading(
+        val info: UpdateInfo,
+        val phase: String,
+        val bytesDone: Long,
+        val totalBytes: Long,
+    ) : UpdateDownloadState() {
+        val progress: Float
+            get() = if (totalBytes > 0) (bytesDone.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+    }
+    data class Verifying(val info: UpdateInfo) : UpdateDownloadState()
+    data class Ready(val info: UpdateInfo, val file: File) : UpdateDownloadState()
+    data class Failed(val info: UpdateInfo, val message: String) : UpdateDownloadState()
+}
+
+object UpdateDownloader {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _state = MutableStateFlow<UpdateDownloadState>(UpdateDownloadState.Idle)
+    val state: StateFlow<UpdateDownloadState> = _state.asStateFlow()
+
+    private var job: Job? = null
+    private var lastContext: Context? = null
+    // Bumped on every start/cancel so a superseded run can
+    // never publish state or delete the new run's file.
+    private var generation = 0
+    // Live connections, so cancel() can unblock reads stuck in
+    // a socket read (coroutine cancellation alone can't).
+    private val activeConns = Collections.synchronizedSet(mutableSetOf<HttpURLConnection>())
+
+    /** Starts downloading [info]'s APK, or does nothing if that
+     *  exact version is already downloading / verifying / ready
+     *  (the caller just observes [state]). A different version
+     *  supersedes whatever was running. Safe to call from any
+     *  thread; the download outlives the calling sheet. */
+    @Synchronized
+    fun start(context: Context, info: UpdateInfo) {
+        val current = _state.value
+        val sameVersion = when (current) {
+            is UpdateDownloadState.Downloading -> current.info.versionCode == info.versionCode
+            is UpdateDownloadState.Verifying -> current.info.versionCode == info.versionCode
+            is UpdateDownloadState.Ready -> current.info.versionCode == info.versionCode && current.file.exists()
+            else -> false
+        }
+        if (sameVersion) return
+        val previous = cancelLocked()
+        val gen = ++generation
+        val appContext = context.applicationContext
+        lastContext = appContext
+        _state.value = UpdateDownloadState.Downloading(info, "Contacting GitHub…", 0L, -1L)
+        job = scope.launch {
+            // Let a superseded run fully stop writing before
+            // this one touches the same output file.
+            previous?.join()
+            run(appContext, info, gen)
+        }
+    }
+
+    /** Cancels the running download (if any), deletes the
+     *  partial file and returns to Idle. A Ready file is kept —
+     *  it is SHA-verified and reusable (usableDownloadedUpdate). */
+    @Synchronized
+    fun cancel() {
+        if (_state.value is UpdateDownloadState.Ready) return
+        val old = cancelLocked()
+        val gen = ++generation
+        _state.value = UpdateDownloadState.Idle
+        // Delete the partial file once the run has actually
+        // stopped writing — unless a newer run has since
+        // taken over the same file (generation moved on).
+        old?.invokeOnCompletion {
+            synchronized(this) {
+                if (gen == generation) lastContext?.let { downloadedUpdateFile(it).delete() }
+            }
+        }
+    }
+
+    /** Clears a Failed (or Ready) state back to Idle, e.g. when
+     *  the sheet is dismissed after an error. No-op while a
+     *  download is running. Never deletes files. */
+    @Synchronized
+    fun reset() {
+        val s = _state.value
+        if (s is UpdateDownloadState.Failed || s is UpdateDownloadState.Ready) {
+            _state.value = UpdateDownloadState.Idle
+        }
+    }
+
+    /** Cancels the current run, returning its job so the
+     *  caller can wait for it to stop writing. */
+    private fun cancelLocked(): Job? {
+        val old = job ?: return null
+        job = null
+        // Disconnect first: chunk reads block in socket IO and
+        // only notice cancellation between reads.
+        synchronized(activeConns) { activeConns.forEach { runCatching { it.disconnect() } } }
+        old.cancel()
+        return old
+    }
+
+    private fun publish(gen: Int, state: UpdateDownloadState) {
+        synchronized(this) { if (gen == generation) _state.value = state }
+    }
+
+    private suspend fun run(context: Context, info: UpdateInfo, gen: Int) {
+        val out = downloadedUpdateFile(context)
+        try {
+            File(context.cacheDir, "updates").apply { mkdirs() }
+            // Attempt 1: parallel chunks when ranges work.
+            // Attempt 2 (only on a transient IO failure, as
+            // before): plain single connection from scratch.
+            var lastError: Exception? = null
+            repeat(2) { attempt ->
+                try {
+                    val ok = downloadOnce(context, info, out, gen, allowParallel = attempt == 0)
+                    if (!ok) {
+                        // HTTP error or SHA mismatch: retrying the
+                        // same URL would fail the same way.
+                        out.delete()
+                        publish(gen, UpdateDownloadState.Failed(info, "Download failed — check your connection and try again."))
+                        return
+                    }
+                    publish(gen, UpdateDownloadState.Ready(info, out))
+                    return
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    out.delete()
+                    if (attempt == 0) {
+                        publish(gen, UpdateDownloadState.Downloading(info, "Retrying…", 0L, -1L))
+                    }
+                }
+            }
+            publish(gen, UpdateDownloadState.Failed(info, "Download failed — check your connection and try again."))
+        } catch (e: CancellationException) {
+            // Cancelled or superseded: remove the partial file
+            // only if no newer run owns it now.
+            synchronized(this) { if (gen == generation) out.delete() }
+            throw e
+        }
+    }
+
+    /** One attempt. Returns false on HTTP error / SHA mismatch
+     *  (no retry), throws on IO failure (caller retries once,
+     *  single-connection). Redirects are followed manually
+     *  (max 5) so the phase can say "Redirecting…" instead of
+     *  the UI sitting on one word while HttpURLConnection
+     *  silently hops hosts — the github.com link 302s to
+     *  release-assets.githubusercontent.com, and that hop is
+     *  the slowest part of the whole update (~1 s of GitHub
+     *  server time minting the signed URL, measured
+     *  2026-11-11). The download prefers the URL pre-resolved
+     *  when the sheet opened (see resolveApkAssetUrl). */
+    private suspend fun downloadOnce(
+        context: Context,
+        info: UpdateInfo,
+        out: File,
+        gen: Int,
+        allowParallel: Boolean,
+    ): Boolean {
+        val startUrl = cachedResolvedApkUrl(info.apkUrl) ?: info.apkUrl
+        publish(
+            gen,
+            UpdateDownloadState.Downloading(
+                info,
+                if (startUrl == info.apkUrl) "Contacting GitHub…" else "Connecting to download server…",
+                0L, -1L,
+            ),
+        )
+        // 2.0-dev2.34: probe with a 1-byte Range GET. 206 +
+        // Content-Range gives the total size and proves ranges
+        // work; a 200 means ranges are ignored and this very
+        // connection already streams the whole file, so it
+        // becomes the single-connection download directly —
+        // no wasted request either way.
+        val probe = openFollowingRedirects(info, gen, startUrl, range = "bytes=0-0")
+            ?: return false
+        val total: Long
+        when (probe.responseCode) {
+            206 -> {
+                total = probe.getHeaderField("Content-Range")
+                    ?.substringAfter('/', "")?.toLongOrNull() ?: -1L
+                // The probe already followed the redirect —
+                // chunks go straight to the final asset host
+                // instead of re-minting a signed URL each.
+                val finalUrl = probe.url.toString()
+                probe.disconnect()
+                activeConns.remove(probe)
+                if (total <= 0) return false
+                if (allowParallel && total > PARALLEL_MIN_BYTES) {
+                    downloadParallel(info, out, gen, finalUrl, total)
+                } else {
+                    val conn = openFollowingRedirects(info, gen, finalUrl, range = null)
+                        ?: return false
+                    try {
+                        if (conn.responseCode != 200) return false
+                        downloadSingle(info, out, gen, conn, total)
+                    } finally {
+                        conn.disconnect(); activeConns.remove(conn)
+                    }
+                }
+            }
+            200 -> {
+                total = probe.contentLengthLong
+                try {
+                    downloadSingle(info, out, gen, probe, total)
+                } finally {
+                    probe.disconnect(); activeConns.remove(probe)
+                }
+            }
+            else -> {
+                probe.disconnect(); activeConns.remove(probe)
+                return false
+            }
+        }
+        // Verify the finished file exactly as before: SHA-256
+        // from the JSON when present, mismatch deletes + fails.
+        // (Parallel chunks can't digest while writing, so this
+        // is one pass over the file for both paths.)
+        publish(gen, UpdateDownloadState.Verifying(info))
+        if (info.sha256 != null) {
+            val hex = sha256Of(out)
+            if (hex == null || !hex.equals(info.sha256, ignoreCase = true)) {
+                out.delete()
+                return false
+            }
+        }
+        return out.exists() && out.length() > 0
+    }
+
+    /** Opens [startUrl] (optionally with a Range header),
+     *  following redirects manually. Returns the final
+     *  connection (registered for cancel), or null on a bad
+     *  redirect chain. Throws on IO failure. The signed asset
+     *  URL is never logged. */
+    private fun openFollowingRedirects(
+        info: UpdateInfo,
+        gen: Int,
+        startUrl: String,
+        range: String?,
+    ): HttpURLConnection? {
+        var url = URL(startUrl)
+        var redirects = 0
+        while (true) {
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 10000
+                readTimeout = 30000
+                setRequestProperty("User-Agent", "Anipull-Android")
+                if (range != null) setRequestProperty("Range", range)
+            }
+            activeConns.add(conn)
+            try {
+                val code = conn.responseCode
+                if (code in 301..308) {
+                    val location = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    activeConns.remove(conn)
+                    if (location.isNullOrBlank() || redirects >= 5) return null
+                    // Only name the redirect before bytes flow —
+                    // a chunk retry re-following it must not
+                    // reset the visible progress to zero.
+                    val s = _state.value
+                    if (s !is UpdateDownloadState.Downloading || s.bytesDone == 0L) {
+                        publish(gen, UpdateDownloadState.Downloading(info, "Redirecting to download server…", 0L, -1L))
+                    }
+                    url = URL(url, location)
+                    redirects++
+                    continue
+                }
+                return conn
+            } catch (e: Exception) {
+                conn.disconnect()
+                activeConns.remove(conn)
+                throw e
+            }
+        }
+    }
+
+    /** Single-connection download from an already-open 200
+     *  connection (the pre-2.34 path, and the fallback when
+     *  ranges are unsupported or the file is small). */
+    private suspend fun downloadSingle(
+        info: UpdateInfo,
+        out: File,
+        gen: Int,
+        conn: HttpURLConnection,
+        total: Long,
+    ) {
+        publish(gen, UpdateDownloadState.Downloading(info, "Starting download…", 0L, total))
+        var downloaded = 0L
+        var lastEmit = 0L
+        conn.inputStream.use { input ->
+            FileOutputStream(out).use { output ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    output.write(buf, 0, n)
+                    downloaded += n
+                    if (downloaded - lastEmit >= 256 * 1024 || downloaded == total) {
+                        lastEmit = downloaded
+                        publish(gen, UpdateDownloadState.Downloading(info, "Downloading…", downloaded, total))
+                    }
+                }
+            }
+        }
+        if (total > 0 && downloaded != total) throw IOException("Short download: $downloaded/$total")
+        publish(gen, UpdateDownloadState.Downloading(info, "Downloading…", downloaded, total))
+    }
+
+    /** 2.0-dev2.34: 4 parallel range chunks, each writing at
+     *  its own offset in the output file, each retrying up to
+     *  3 times resuming from the bytes it already wrote. One
+     *  throttled connection was the whole bottleneck; four
+     *  finish in roughly a quarter of the time on the same
+     *  line. Any chunk ultimately failing throws, and the
+     *  caller falls back to one single-connection attempt. */
+    private suspend fun downloadParallel(
+        info: UpdateInfo,
+        out: File,
+        gen: Int,
+        startUrl: String,
+        total: Long,
+    ) {
+        publish(gen, UpdateDownloadState.Downloading(info, "Starting download…", 0L, total))
+        RandomAccessFile(out, "rw").use { it.setLength(total) }
+        val bytesDone = AtomicLong(0)
+        val lastEmit = AtomicLong(0)
+        val chunkSize = (total + PARALLEL_CHUNKS - 1) / PARALLEL_CHUNKS
+        coroutineScope {
+            (0 until PARALLEL_CHUNKS).map { i ->
+                async(Dispatchers.IO) {
+                    val start = i * chunkSize
+                    val end = minOf(start + chunkSize, total) - 1
+                    if (start <= end) {
+                        downloadChunk(info, gen, out, startUrl, start, end) { n ->
+                            val done = bytesDone.addAndGet(n)
+                            // Throttle state writes: 4 chunks x
+                            // 64 KB reads would recompose the
+                            // sheet hundreds of times a second.
+                            val prev = lastEmit.get()
+                            if (done - prev >= 256 * 1024 && lastEmit.compareAndSet(prev, done)) {
+                                publish(gen, UpdateDownloadState.Downloading(info, "Downloading…", done, total))
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        if (bytesDone.get() != total) throw IOException("Short download: ${bytesDone.get()}/$total")
+        publish(gen, UpdateDownloadState.Downloading(info, "Downloading…", total, total))
+    }
+
+    /** One range chunk [start]..[end] (inclusive) with up to 3
+     *  attempts; a retry resumes at start + bytes already
+     *  written for this chunk, never re-downloading them. */
+    private suspend fun downloadChunk(
+        info: UpdateInfo,
+        gen: Int,
+        out: File,
+        startUrl: String,
+        start: Long,
+        end: Long,
+        onBytes: (Long) -> Unit,
+    ) {
+        var written = 0L
+        var lastError: Exception? = null
+        repeat(3) {
+            try {
+                val from = start + written
+                val conn = openFollowingRedirects(info, gen, startUrl, range = "bytes=$from-$end")
+                    ?: throw IOException("Chunk redirect failed")
+                try {
+                    // A 200 here means the server ignored the
+                    // Range header — writing that body at an
+                    // offset would corrupt the file. Fail the
+                    // chunk; the caller falls back to single.
+                    if (conn.responseCode != 206) throw IOException("Range not honoured: HTTP ${conn.responseCode}")
+                    RandomAccessFile(out, "rw").use { raf ->
+                        raf.seek(from)
+                        conn.inputStream.use { input ->
+                            val buf = ByteArray(64 * 1024)
+                            while (written < end - start + 1) {
+                                currentCoroutineContext().ensureActive()
+                                val want = minOf(buf.size.toLong(), end - start + 1 - written).toInt()
+                                val n = input.read(buf, 0, want)
+                                if (n <= 0) break
+                                raf.write(buf, 0, n)
+                                written += n
+                                onBytes(n.toLong())
+                            }
+                        }
+                    }
+                } finally {
+                    conn.disconnect(); activeConns.remove(conn)
+                }
+                if (written == end - start + 1) return
+                throw IOException("Chunk short: $written/${end - start + 1}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IOException("Chunk failed")
+    }
+
+    private const val PARALLEL_CHUNKS = 4
+    private const val PARALLEL_MIN_BYTES = 4L * 1024 * 1024
+}
+
 /** Downloads the update APK to cacheDir/updates/, reporting
- *  progress. Verifies the SHA-256 while downloading when the
- *  JSON provides one — a mismatch deletes the file and returns
- *  null. Returns the file on success, null on any failure.
- *  onProgress is called from the IO thread; Compose state writes
- *  from there are safe (snapshot state is thread-safe).
- *  2.0-dev2.12: onPhase reports the connection setup honestly
- *  ("Contacting GitHub…" / "Redirecting to download server…" /
- *  "Starting download…") instead of one flat "Connecting…", and
- *  a failed attempt is retried ONCE — a transient stall used to
- *  be a dead end that needed a second tap. The download prefers
- *  the URL pre-resolved when the sheet opened (see
- *  resolveApkAssetUrl), so the tap connects straight to the
- *  asset host instead of waiting on GitHub's slow 302. */
+ *  progress. Kept for existing callers: it now just starts
+ *  (or attaches to) the process-wide UpdateDownloader and
+ *  mirrors its state into the callbacks, so dismissing the
+ *  sheet no longer orphans anything — the download keeps
+ *  running and a reopened sheet reattaches via
+ *  UpdateDownloader.state. Returns the verified file, or
+ *  null on failure. New UI should observe UpdateDownloader
+ *  directly instead of using these callbacks. */
 suspend fun downloadUpdate(
     context: Context,
     info: UpdateInfo,
     onPhase: (String) -> Unit = {},
     onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
-): File? = withContext(Dispatchers.IO) {
-    val out = downloadedUpdateFile(context)
-    repeat(2) { attempt ->
-        try {
-            downloadUpdateOnce(context, info, out, onPhase, onProgress)?.let { return@withContext it }
-            // Null = HTTP error or SHA mismatch: retrying the
-            // same URL would fail the same way, so stop here.
-            return@withContext null
-        } catch (e: Exception) {
-            // Connect/read failure mid-flight: delete the partial
-            // file and try once more from scratch.
-            out.delete()
-            if (attempt == 0) onPhase("Retrying…")
-        }
-    }
-    null
-}
-
-/** One download attempt. Throws on any IO failure (the caller
- *  retries once); returns null on an HTTP error or a SHA
- *  mismatch. Redirects are followed manually (max 5) so the
- *  phase callback can say "Redirecting…" instead of the UI
- *  sitting on one word while HttpURLConnection silently hops
- *  hosts — the github.com link 302s to
- *  release-assets.githubusercontent.com, and that hop is the
- *  slowest part of the whole update (~1 s of GitHub server time
- *  minting the signed URL, measured 2026-11-11). */
-private fun downloadUpdateOnce(
-    context: Context,
-    info: UpdateInfo,
-    out: File,
-    onPhase: (String) -> Unit,
-    onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
 ): File? {
-    val digest = MessageDigest.getInstance("SHA-256")
-    File(context.cacheDir, "updates").apply { mkdirs() }
-    // Pre-resolved asset URL (sheet open) if still fresh,
-    // otherwise the github.com link — the redirect is then
-    // followed live below, exactly as before.
-    val startUrl = cachedResolvedApkUrl(info.apkUrl) ?: info.apkUrl
-    var conn: HttpURLConnection? = null
-    try {
-        onPhase(if (startUrl == info.apkUrl) "Contacting GitHub…" else "Connecting to download server…")
-        var url = URL(startUrl)
-        var redirects = 0
-        while (true) {
-            val c = (url.openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 10000
-                readTimeout = 30000
-            }
-            conn = c
-            val code = c.responseCode
-            if (code in 301..308) {
-                val location = c.getHeaderField("Location")
-                if (location.isNullOrBlank() || redirects >= 5) return null
-                onPhase("Redirecting to download server…")
-                c.disconnect()
-                conn = null
-                url = URL(url, location)
-                redirects++
-                continue
-            }
-            if (code != 200) return null
-            break
-        }
-        val finalConn = conn ?: return null
-        val total = finalConn.contentLengthLong
-        onPhase("Starting download…")
-        var downloaded = 0L
-        finalConn.inputStream.use { input ->
-            FileOutputStream(out).use { output ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    digest.update(buf, 0, n)
-                    output.write(buf, 0, n)
-                    downloaded += n
-                    onProgress(downloaded, total)
+    UpdateDownloader.start(context, info)
+    return coroutineScope {
+        val forwarding = launch {
+            UpdateDownloader.state.collect { s ->
+                when (s) {
+                    is UpdateDownloadState.Downloading -> {
+                        onPhase(s.phase)
+                        if (s.bytesDone > 0) onProgress(s.bytesDone, s.totalBytes)
+                    }
+                    is UpdateDownloadState.Verifying -> onPhase("Verifying…")
+                    else -> {}
                 }
             }
         }
-        finalConn.disconnect()
-        conn = null
-        val hex = digest.digest().joinToString("") { "%02x".format(it) }
-        if (info.sha256 != null && !hex.equals(info.sha256, ignoreCase = true)) {
-            out.delete()
-            return null
+        try {
+            when (val terminal = UpdateDownloader.state.first {
+                (it is UpdateDownloadState.Ready && it.info.versionCode == info.versionCode) ||
+                    (it is UpdateDownloadState.Failed && it.info.versionCode == info.versionCode)
+            }) {
+                is UpdateDownloadState.Ready -> terminal.file
+                else -> null
+            }
+        } finally {
+            forwarding.cancel()
         }
-        return out
-    } catch (e: Exception) {
-        conn?.disconnect()
-        out.delete()
-        throw e
     }
 }
 

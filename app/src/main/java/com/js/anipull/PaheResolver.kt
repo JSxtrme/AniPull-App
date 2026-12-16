@@ -79,6 +79,15 @@ internal class PaheEpisodeSource(
                 // Next host.
             }
         }
+        // 2.0-dev2.34: say WHY in the log — with a stored
+        // clearance this distinguishes rejection (403 /
+        // challenge HTML) from a dead network.
+        DownloadLogs.log(
+            "RESOLVE",
+            "Server 3: API call failed on every host (last: " +
+                (lastResp?.let { "HTTP ${it.code}" + if (it.text.trimStart().startsWith("{")) "" else ", non-JSON/challenge body" } ?: "no host answered") +
+                ", clearance ${if (clearanceCookie.isNullOrBlank()) "absent" else "stored"})",
+        )
         lastResp
     }
 

@@ -65,9 +65,13 @@ object CloudflareClearance {
     private const val KEY_MINTED_AT = "clearance_minted_at_ms"
     private const val KEY_HOST = "clearance_host"
 
-    // Clearance TTL: ~15 min (Nyora's design; pahebatcher uses 20).
-    // Re-solving is silent and cheap, so the shorter end is safer.
-    const val CLEARANCE_TTL_MS = 15 * 60 * 1000L
+    // 2.0-dev2.34: long-trust. The old 15 min TTL was our own
+    // conservative invention — JS's phone proved the cookie
+    // lives far longer (a comparable app re-asked after a
+    // month). Trust the stored cookie until the server
+    // actually rejects it (challenge/403 clears it — see
+    // PaheResolver), with a ~30-day cap as the backstop.
+    const val CLEARANCE_TTL_MS = 30L * 24 * 3600 * 1000
     private const val SOLVE_TIMEOUT_MS = 30_000L
     private const val POLL_MS = 500L
 

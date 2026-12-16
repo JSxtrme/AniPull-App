@@ -2859,6 +2859,13 @@ fun AnipullAppInner() {
             onDismiss = { pendingUpdate = null },
         )
     }
+    // 2.0-dev2.34: Server 3 verification prompt (JS's flow) —
+    // a couple of seconds after setup/home lands, only when
+    // no clearance is stored and the user hasn't declined
+    // twice. See Server3VerifyPrompt.
+    if (onboardingDone && !showLoading) {
+        Server3VerifyPrompt()
+    }
 }
 
 // ---- 1.9-dev2: floating dock, Library, loading, onboarding ------------
@@ -4292,7 +4299,7 @@ private fun BysStepContent(
             )
             else -> BysQuestion(
                 qnum = "Question 4 of 4",
-                question = "We pull from 10 sources, so the same file comes in different sizes. Bigger usually looks sharper, smaller saves space. What should we grab first?",
+                question = "We pull from 11 sources, so the same file comes in different sizes. Bigger usually looks sharper, smaller saves space. What should we grab first?",
                 longQuestion = true,
                 options = listOf(
                     BysOption("best", "Best quality", "Biggest file, sharpest picture"),
@@ -5106,10 +5113,10 @@ private fun retryDownloadJob(
         // the shared in-flight resolve first; its fresh win lands
         // in ResolveCache, so the resolveAndEnqueue below reuses
         // it instead of doubling the work.
-        awaitInFlightResolve(job.titleId, job.episodeNumber, episode.audio, job.quality, job.serverNumber.takeIf { it in 1..10 }, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
+        awaitInFlightResolve(job.titleId, job.episodeNumber, episode.audio, job.quality, job.serverNumber.takeIf { it in 1..11 }, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
         val outcome = resolveAndEnqueue(
             context, title, episode, job.quality,
-            serverOverride = job.serverNumber.takeIf { it in 1..10 },
+            serverOverride = job.serverNumber.takeIf { it in 1..11 },
             anilistId = job.anilistId,
             fromMediaIndex = job.fromMediaIndex,
             listServer = job.listServer,
@@ -5179,7 +5186,7 @@ private fun DownloadJobRow(job: DownloadJob, onDownloadStarted: ((String) -> Uni
             // active jobs — alongside progress/error. FAILED keeps
             // its error text too.
             Text(
-                (if (job.serverNumber in 1..10) "Server ${job.serverNumber} · " else "") + when (job.state) {
+                (if (job.serverNumber in 1..11) "Server ${job.serverNumber} · " else "") + when (job.state) {
                     // 2.0-dev2.5: indeterminate progress — the engine
                     // reports PROGRESS_INDETERMINATE (-1) whenever
                     // the total is unknown (chunked DDL with no
@@ -5431,7 +5438,30 @@ private fun preferredServerNumber(context: android.content.Context): Int =
 // Settings and the failover chain can never drift apart.
 private fun candidateServerNumbers(context: android.content.Context, preferred: Int): List<Int> {
     val ordered = ServerRegistry.orderedNumbers(context)
-    return if (preferred in 1..10) listOf(preferred) + ordered.filter { it != preferred } else ordered
+    // 2.0-dev2.34: a manual pick FORCES that server — JS
+    // verified the old behaviour (pick = front of the race,
+    // winner could be anyone) made the picker a lie. Auto
+    // (0) races everyone in priority order as before.
+    return if (preferred in 1..11) listOf(preferred) else ordered
+}
+
+// 2.0-dev2.34: the actual race pool for one resolve — forced
+// pick passes through untouched (the user asked for that
+// server; it answers honestly), Auto gets the quality/gating
+// filters: Server 6 is 720p-max so it sits out 1080p races,
+// Servers 10/11 are 1080p-only, and Server 11 (slow resolve)
+// only joins hard-subs or smallest-file races.
+private fun raceCandidateNumbers(context: android.content.Context, preferred: Int, quality: String): List<Int> {
+    if (preferred in 1..11) return listOf(preferred)
+    val height = qualityHeight(quality)
+    return candidateServerNumbers(context, 0).filter { n ->
+        when (n) {
+            6 -> height <= 720
+            10 -> height == 1080
+            11 -> height == 1080 && (preferDirectDownloads(context) || preferSmallerFiles(context))
+            else -> true
+        }
+    }
 }
 
 // 2.0-dev2.8: "Prefer smaller files" (Settings → Downloads,
@@ -5517,7 +5547,11 @@ private suspend fun loadFallbackEpisodes(
     knownAnilistId: Long? = null, // media-index match id — exact server lookups, no title guessing
 ): Pair<EpisodeResult, Int?> {
     CronetHttp.setContext(context)
-    val numbers = candidateServerNumbers(context, preferredServer)
+    // 2.0-dev2.34: the LIST path never forces one server (a
+    // forced pick that can't list would leave no episodes at
+    // all) — preferred first, then the rest, as before.
+    val orderedAll = ServerRegistry.orderedNumbers(context)
+    val numbers = if (preferredServer in 1..11) listOf(preferredServer) + orderedAll.filter { it != preferredServer } else orderedAll
     // 2.0-dev1.8: clearance is LAZY. The old code solved the
     // Cloudflare check up front whenever server 3 was among the
     // candidates, burning up to 30s before any server was even
@@ -5609,13 +5643,14 @@ private suspend fun resolveViaCandidates(
     preferSoft: Boolean = false,
     // 2.0-dev2.14: largest-file mode — threaded to the race.
     preferLargest: Boolean = false,
+    onRacerDone: ((Int, ResolvedLink) -> Unit)? = null,
 ): ResolvedDownload {
     return try {
         if (fromMediaIndex) {
             // Media-index rows carry no sessions — NEVER resolveDownload
             // with empty sessions. Resolve by (series + episode number)
             // with failover across the chain.
-            MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest)
+            MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest, onRacerDone = onRacerDone)
         } else if (listServer != null && (preferSmaller || preferDirect || preferSoft || preferLargest)) {
             // 2.0-dev2.8: smallest-file mode skips the serving-first
             // shortcut below — it would crown before sizes are
@@ -5625,7 +5660,7 @@ private suspend fun resolveViaCandidates(
             // largest-file modes skip it for the same reason — it
             // would crown one kind before the preferred kind has
             // had its chance.
-            MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest)
+            MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest, onRacerDone = onRacerDone)
         } else if (listServer != null) {
             // The server that served this list resolves its own
             // episode the old way first; anything else fails over
@@ -5663,15 +5698,27 @@ private suspend fun resolveViaCandidates(
                 val requested = qualityHeight(quality)
                 if (offered != null && offered < requested) {
                     DownloadLogs.log("RESOLVE", "serving Server $listServer proved ${offered}p < requested ${requested}p — falling through to race")
-                    MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest)
+                    MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest, onRacerDone = onRacerDone)
                 } else ResolvedDownload(proven, listServer)
-            } else MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest)
+            } else MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest, onRacerDone = onRacerDone)
         } else {
-            MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest)
+            MultiSourceResolver.resolveWithFailover(candidates, title, anilistId, episode.number, episode.audio, quality, onAttempt = onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest, onRacerDone = onRacerDone)
         }
     } catch (e: Exception) {
         ResolvedDownload(ResolvedLink.Failed(friendlyDownloadError(e)), null)
     }
+}
+
+// 2.0-dev2.34: a forced manual pick that fails says so
+// plainly and points at Auto — never a silent fallback.
+private fun forcedErrorIfNeeded(resolved: ResolvedDownload, preferred: Int): ResolvedDownload {
+    if (preferred !in 1..11) return resolved
+    val link = resolved.link
+    if (link !is ResolvedLink.Failed) return resolved
+    return ResolvedDownload(
+        ResolvedLink.Failed("Server $preferred couldn't fetch this episode — try Auto."),
+        null,
+    )
 }
 
 private suspend fun resolveOnly(
@@ -5684,6 +5731,7 @@ private suspend fun resolveOnly(
     fromMediaIndex: Boolean = false,
     listServer: Int? = null, // server that served the fallback list, tried first
     onAttempt: ((Int) -> Unit)? = null, // fires with each server number as it is tried
+    onRacerDone: ((Int, ResolvedLink) -> Unit)? = null, // 2.0-dev2.34: sweep feed
 ): ResolveAttempt {
     // 2.0-dev1.5: Cronet needs the app context registered before
     // the first server-3 call (MainActivity does this at launch;
@@ -5706,8 +5754,22 @@ private suspend fun resolveOnly(
     ResolveCache.lookup(context, title.id, episode.number, episode.audio, quality, preferred, listServer, preferSmaller, preferDirect, preferSoft, preferLargest)?.let {
         return ResolveAttempt(it, false)
     }
-    val numbers = candidateServerNumbers(context, preferred).let { ordered ->
-        if (listServer != null) listOf(listServer) + ordered.filter { it != listServer } else ordered
+    // 2.0-dev2.34: forced pick = that server alone (listServer
+    // no longer prepends over a manual choice); Auto gets the
+    // quality/gating-filtered pool, list server first.
+    val numbers = raceCandidateNumbers(context, preferred, quality).let { ordered ->
+        if (preferred == 0 && listServer != null && listServer in ordered) listOf(listServer) + ordered.filter { it != listServer } else ordered
+    }
+    // 2.0-dev2.34: long-trust invalidation — if Server 3
+    // answers with its security check, the stored clearance
+    // was rejected: drop it so the next attempt re-solves
+    // instead of trusting a dead cookie for 30 days.
+    val racerDone: (Int, ResolvedLink) -> Unit = { n, link ->
+        if (n == 3 && link is ResolvedLink.Failed && link.message.contains("security check")) {
+            CloudflareClearance.clearStored(context)
+            DownloadLogs.log("CLEARANCE", "stored clearance rejected by Server 3 — cleared, next attempt re-solves")
+        }
+        onRacerDone?.invoke(n, link)
     }
     // 2.0-dev2.5 Defect 5 tax 1 — LAZY clearance, the same shape
     // the episode-LIST path took in dev1.8 (loadFallbackEpisodes):
@@ -5737,7 +5799,7 @@ private suspend fun resolveOnly(
     // ("Resolving… · Server N"); the serving server's direct
     // resolveDownload is also an attempt, so it fires too.
     val firstResolved: ResolvedDownload? = if (firstCandidates.isNotEmpty()) {
-        resolveViaCandidates(title, episode, quality, anilistId, fromMediaIndex, listServer, firstCandidates, onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest)
+        resolveViaCandidates(title, episode, quality, anilistId, fromMediaIndex, listServer, firstCandidates, onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest, onRacerDone = racerDone)
     } else null
     if (firstResolved != null && firstResolved.link !is ResolvedLink.Failed) {
         // Cache the win (successes only, per-source TTL) so a repeat
@@ -5757,18 +5819,18 @@ private suspend fun resolveOnly(
         val clearance = paheClearanceIfNeeded(context, true)
         val pahe = ServerRegistry.build(3, clearance.cookie, clearance.userAgent)
         if (pahe != null) {
-            val paheResolved = resolveViaCandidates(title, episode, quality, anilistId, fromMediaIndex, listServer, listOf(pahe), onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest)
+            val paheResolved = resolveViaCandidates(title, episode, quality, anilistId, fromMediaIndex, listServer, listOf(pahe), onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest, onRacerDone = racerDone)
             if (paheResolved.link !is ResolvedLink.Failed && paheResolved.serverNumber != null) {
                 ResolveCache.store(context, title.id, episode.number, episode.audio, quality, paheResolved, preferSmaller, preferDirect, preferSoft, preferLargest)
             }
-            return ResolveAttempt(paheResolved, clearance.needsUserAction)
+            return ResolveAttempt(forcedErrorIfNeeded(paheResolved, preferred), clearance.needsUserAction)
         }
         return ResolveAttempt(ResolvedDownload(ResolvedLink.Failed("No server available — tap Retry."), null), clearance.needsUserAction)
     }
     // No server 3 to fall back to: the first race's failure is
     // the answer (or "no server" when nothing was even attempted).
     return ResolveAttempt(
-        firstResolved ?: ResolvedDownload(ResolvedLink.Failed("No server available — tap Retry."), null),
+        forcedErrorIfNeeded(firstResolved ?: ResolvedDownload(ResolvedLink.Failed("No server available — tap Retry."), null), preferred),
         false,
     )
 }
@@ -5851,6 +5913,17 @@ private fun showToast(context: android.content.Context, message: String) {
 // in flight — the sheet shows "Size: checking…". Known = a label
 // for THIS combo. The Download button is never disabled or blocked
 // by this state.
+// 2.0-dev2.34: one server chip's state in the animated
+// size-check sweep. Checking = racer still out; Done = it
+// landed a link (size label when known); Failed = it
+// answered with nothing. The winner is derived from the
+// cached link's server, not from this map.
+private sealed class SweepResult {
+    object Checking : SweepResult()
+    data class Done(val sizeLabel: String?) : SweepResult()
+    object Failed : SweepResult()
+}
+
 private sealed class SheetSizeState {
     object Unknown : SheetSizeState()
     object Checking : SheetSizeState()
@@ -5912,6 +5985,9 @@ private fun EpisodeDownloadSheet(
     // Null = no warmer available; the sheet then shows a size only
     // when a link is already cached for the combo.
     onWarmSize: ((quality: String, audio: String, server: Int) -> Unit)? = null,
+    // 2.0-dev2.34: live sweep states + opt-in compare-all.
+    sweep: Map<Int, SweepResult> = emptyMap(),
+    onCompareAll: ((quality: String, audio: String, onResult: (Int, String?) -> Unit) -> Unit)? = null,
 ) {
     var quality by remember(row.number) { mutableStateOf(initialQuality) }
     var audio by remember(row.number) { mutableStateOf(initialAudio) }
@@ -5943,6 +6019,10 @@ private fun EpisodeDownloadSheet(
     // warms every chip combo (see warmAllSheetCombos), so step
     // (iii) usually just awaits an in-flight warm — and only
     // starts one when none exists (await-first, below).
+    // 2.0-dev2.34: winner chip + compare-all results.
+    var winnerServer by remember(row.number) { mutableStateOf<Int?>(null) }
+    var compare by remember(row.number) { mutableStateOf<Map<Int, String?>?>(null) }
+    LaunchedEffect(quality, audio) { compare = null }
     LaunchedEffect(quality, audio, server) {
         // 2.0-dev2.14: "ask" defaults leave quality/audio blank
         // until the user picks — no size to show, and no warm to
@@ -5951,7 +6031,9 @@ private fun EpisodeDownloadSheet(
             sheetSize = SheetSizeState.Unknown
             return@LaunchedEffect
         }
-        val cachedLink = ResolveCache.lookup(context, title.id, row.number, audio, quality, server, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))?.link
+        val cached = ResolveCache.lookup(context, title.id, row.number, audio, quality, server, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
+        winnerServer = cached?.serverNumber
+        val cachedLink = cached?.link
         if (cachedLink != null) {
             cachedLink.sizeLabel()?.let { sheetSize = SheetSizeState.Known(it); return@LaunchedEffect }
             sheetSize = SheetSizeState.Checking
@@ -5969,7 +6051,9 @@ private fun EpisodeDownloadSheet(
             onWarmSize?.invoke(quality, audio, server)
         }
         awaitInFlightResolve(title.id, row.number, audio, quality, server, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
-        val landedLink = ResolveCache.lookup(context, title.id, row.number, audio, quality, server, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))?.link
+        val landed = ResolveCache.lookup(context, title.id, row.number, audio, quality, server, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
+        winnerServer = landed?.serverNumber
+        val landedLink = landed?.link
         if (landedLink != null) {
             landedLink.sizeLabel()?.let { sheetSize = SheetSizeState.Known(it); return@LaunchedEffect }
             sheetSizeLabelForLink(landedLink, quality, audio)?.let { sheetSize = SheetSizeState.Known(it); return@LaunchedEffect }
@@ -6032,18 +6116,58 @@ private fun EpisodeDownloadSheet(
             // button below is never gated on this state.
             // NOTE: the season DownloadSheet has no single-episode
             // size, so it deliberately shows none there.
-            when (val sizeState = sheetSize) {
-                is SheetSizeState.Known -> {
-                    Spacer(Modifier.height(6.dp))
-                    Text("Size: ${sizeState.label}", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            // 2.0-dev2.34: size line + opt-in Compare all
+            // (every server's real size, tappable to pick).
+            // Compare is opt-in because it resolves EVERY
+            // server — the sweep below is the default view.
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when (val sizeState = sheetSize) {
+                        is SheetSizeState.Known -> "Size: ${sizeState.label}"
+                        is SheetSizeState.Checking -> "Size: checking…"
+                        is SheetSizeState.Unknown -> "Size: couldn't check"
+                    },
+                    color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onCompareAll != null && quality.isNotBlank() && (audio == "Sub" || audio == "Dub")) {
+                    Text(
+                        if (compare == null) "Compare all" else "Comparing…",
+                        color = Pink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                            .border(1.dp, Pink.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                            .clickable(enabled = compare == null) {
+                                compare = (1..11).associateWith { null }
+                                onCompareAll(quality, audio) { n, label ->
+                                    compare = (compare ?: emptyMap()) + (n to (label ?: "✕"))
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
                 }
-                is SheetSizeState.Checking -> {
-                    Spacer(Modifier.height(6.dp))
-                    Text("Size: checking…", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-                is SheetSizeState.Unknown -> {
-                    Spacer(Modifier.height(6.dp))
-                    Text("Size: couldn't check", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            compare?.let { results ->
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.03f)).padding(vertical = 4.dp),
+                ) {
+                    results.entries.sortedBy { it.key }.forEach { (n, label) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable(enabled = label != null && label != "✕") { server = n }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text("Server $n", color = if (server == n) Pink else TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(
+                                label ?: "checking…",
+                                color = when (label) { null -> Muted; "✕" -> Faint; else -> TextMain },
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -6076,24 +6200,68 @@ private fun EpisodeDownloadSheet(
             Spacer(Modifier.height(10.dp))
             Text("Server", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
+            // 2.0-dev2.34: animated sweep. The size check
+            // already auto-starts on episode tap — these chips
+            // are a window into that race, not a gate: checking
+            // chips pulse, landed chips settle (size in the
+            // status line), failed chips dim with ✕, and the
+            // winner fills pink. A manual pick pulses alone,
+            // proving the forced server is the only one tried.
+            val sweepPulse = rememberInfiniteTransition(label = "sweep")
+            val pulseAlpha by sweepPulse.animateFloat(
+                initialValue = 0.25f, targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
+                label = "sweepAlpha",
+            )
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                (listOf(0 to "Auto") + (1..10).map { it to "Server $it" }).forEach { (n, label) ->
-                    OutlinedButton(
-                        onClick = { server = n },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (server == n) Pink else Color.Transparent,
-                            contentColor = Color.White,
-                        ),
-                    ) { Text(label, fontSize = 13.sp) }
+                (listOf(0 to "Auto") + (1..11).map { it to "Server $it" }).forEach { (n, label) ->
+                    val result = if (n == 0) null else sweep[n]
+                    val isWinner = n != 0 && winnerServer == n && server == 0
+                    val filled = isWinner || server == n
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(if (filled) Pink else Color.Transparent)
+                            .border(
+                                1.dp,
+                                when {
+                                    filled -> Pink
+                                    result is SweepResult.Checking -> Pink.copy(alpha = pulseAlpha)
+                                    result is SweepResult.Done -> Teal.copy(alpha = 0.7f)
+                                    else -> Color.White.copy(alpha = 0.18f)
+                                },
+                                RoundedCornerShape(999.dp),
+                            )
+                            .clickable { server = n }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (result is SweepResult.Failed && !filled) "$label ✕" else label,
+                            color = when {
+                                filled -> OnAccent
+                                result is SweepResult.Failed -> Faint
+                                result is SweepResult.Checking -> Pink
+                                else -> TextMain
+                            },
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Auto tries servers in order until one works.",
+                when {
+                    winnerServer != null && server == 0 ->
+                        "Server $winnerServer won" + ((sweep[winnerServer] as? SweepResult.Done)?.sizeLabel?.let { " · $it" } ?: "")
+                    sweep.values.any { it is SweepResult.Checking } ->
+                        "Checking " + sweep.entries.filter { it.value is SweepResult.Checking }
+                            .sortedBy { it.key }.joinToString(", ") { "Server ${it.key}" } + "…"
+                    server != 0 -> "Only Server $server will be tried."
+                    else -> "Auto tries servers in order until one works."
+                },
                 color = Muted, fontSize = 12.sp,
             )
             Spacer(Modifier.height(12.dp))
@@ -6248,7 +6416,7 @@ private fun isResolveInFlight(titleId: Long, number: Int, audio: String, quality
 // server is never served — the confirm just resolves fresh,
 // sequentially, instead of concurrently.
 private fun resolveCoalesceKey(titleId: Long, number: Int, audio: String, quality: String, serverOverride: Int?, preferSmaller: Boolean = false, preferDirect: Boolean = false, preferSoft: Boolean = false, preferLargest: Boolean = false): String {
-    val first = serverOverride?.takeIf { it in 1..10 } ?: 0
+    val first = serverOverride?.takeIf { it in 1..11 } ?: 0
     // 2.0-dev2.8: the mode is in the key — a warm started under
     // fastest-first must never satisfy a confirm under
     // smallest-file (or vice versa); the confirm would await the
@@ -6320,6 +6488,12 @@ private class EpisodeListState(
     var confirmRow by mutableStateOf<EpisodeRow?>(null)
     var rowErrors by mutableStateOf(mapOf<Int, String>())
     var showClearanceDialog by mutableStateOf(false)
+    // 2.0-dev2.34: sheet sweep states + first-download Wi-Fi
+    // popup (pending action runs after the user's choice).
+    var sweep by mutableStateOf<Map<Int, SweepResult>>(emptyMap())
+    private var lastWarmServer: Int? = null
+    var showWifiPopup by mutableStateOf(false)
+    private var pendingWifiAction: (() -> Unit)? = null
     var pendingPull by mutableStateOf<PendingPull?>(null)
     var episodeView by mutableStateOf(prefs.getString("episode_view", "list") ?: "list")
     // 2.0-dev1.9: range grouping state (see EpisodeRange.kt).
@@ -6414,6 +6588,12 @@ private class EpisodeListState(
     // audio choice is baked into a copy of the EpisodeInfo because
     // the resolve path reads episode.audio.
     fun pull(row: EpisodeRow, qualityOverride: String? = null, audioOverride: String? = null, serverChoiceOverride: Int? = null) {
+        // 2.0-dev2.34: first-download Wi-Fi popup replaces the
+        // old silent wifiOverride bypass.
+        wifiGate { pullNow(row, qualityOverride, audioOverride, serverChoiceOverride) }
+    }
+
+    private fun pullNow(row: EpisodeRow, qualityOverride: String? = null, audioOverride: String? = null, serverChoiceOverride: Int? = null) {
         scope.launch {
             // 2.0-dev2.18: honest feedback. The old code announced
             // "Download queued" BEFORE resolving, so a failed
@@ -6432,7 +6612,7 @@ private class EpisodeListState(
                 if (row.fromMediaIndex) null else fallbackServer,
                 qualityOverride ?: quality,
                 serverChoiceOverride ?: serverOverride,
-                wifiOverride = true,
+                wifiOverride = false,
             )
             when (outcome) {
                 is ResolveOutcome.Enqueued -> notifyDownloadStarted("Download queued — Episode ${row.number}")
@@ -6528,6 +6708,13 @@ private class EpisodeListState(
     // defaults. Silent like preResolveRow: a failure changes
     // nothing, the sheet just shows no size.
     fun warmSizeFor(row: EpisodeRow, quality: String, audio: String, server: Int) {
+        // 2.0-dev2.34: switching server chips cancels the old
+        // server's pending warms so slow ones (Server 3) don't
+        // clog the 4 warm slots, and resets the sweep chips to
+        // this combo's race pool.
+        if (lastWarmServer != null && lastWarmServer != server) cancelSheetWarms(row)
+        lastWarmServer = server
+        sweep = raceCandidateNumbers(context, server, quality).associateWith { SweepResult.Checking }
         // 2.0-dev2.9: via startWarmResolve (shared warm-starter,
         // 4-permit cap); tracked per episode so dismissing the
         // sheet can cancel it. A warm for this combo already in
@@ -6542,8 +6729,65 @@ private class EpisodeListState(
                 quality, serverOverride = server,
                 anilistId = row.anilistId, fromMediaIndex = row.fromMediaIndex,
                 listServer = if (row.fromMediaIndex) null else fallbackServer,
+                onRacerDone = { n, link ->
+                    sweep = sweep + (n to if (link is ResolvedLink.Failed) SweepResult.Failed
+                        else SweepResult.Done(link.sizeLabel()))
+                },
             )
         }
+    }
+
+    // 2.0-dev2.34: Compare all — resolve EVERY server forced,
+    // in parallel on the warm scope, reporting each real size
+    // (null = couldn't fetch). Opt-in from the sheet only.
+    fun compareAll(row: EpisodeRow, quality: String, audio: String, onResult: (Int, String?) -> Unit) {
+        (1..11).forEach { n ->
+            preResolveScope.launch {
+                val attempt = runCatching {
+                    resolveOnly(
+                        context, title, row.info.copy(audio = audioCode(audio)),
+                        quality, serverOverride = n,
+                        anilistId = row.anilistId, fromMediaIndex = row.fromMediaIndex,
+                        listServer = if (row.fromMediaIndex) null else fallbackServer,
+                    )
+                }.getOrNull()
+                val link = attempt?.resolved?.link
+                val label = if (link == null || link is ResolvedLink.Failed) null
+                    else link.sizeLabel() ?: sheetSizeLabelForLink(link, quality, audio)
+                onResult(n, label)
+            }
+        }
+    }
+
+    // 2.0-dev2.34: first-download Wi-Fi popup gate. Only when
+    // the user has never been asked, Wi-Fi-only is on, and
+    // they're NOT on Wi-Fi. Continuing flips wifi_only off
+    // permanently (their choice, remembered); waiting keeps
+    // the gate; either way they're never asked again.
+    fun wifiGate(action: () -> Unit) {
+        val asked = prefs.getBoolean("wifi_asked", false)
+        val wifiOnly = prefs.getBoolean("wifi_only", true)
+        if (asked || !wifiOnly || DownloadEngine.isWifiConnected(context)) {
+            action()
+            return
+        }
+        pendingWifiAction = action
+        showWifiPopup = true
+    }
+
+    fun onWifiChoice(continueOnCellular: Boolean) {
+        showWifiPopup = false
+        prefs.edit().putBoolean("wifi_asked", true)
+            .apply { if (continueOnCellular) putBoolean("wifi_only", false) }
+            .apply()
+        val action = pendingWifiAction
+        pendingWifiAction = null
+        action?.invoke()
+    }
+
+    fun onWifiCancel() {
+        showWifiPopup = false
+        pendingWifiAction = null
     }
 
     // 2.0-dev2.9: warm ALL sheet combos on open — 4 qualities x
@@ -6607,6 +6851,11 @@ private class EpisodeListState(
         val q = prefs.getString("quality", "1080p")?.removeSuffix("p")?.takeIf { it.isNotBlank() && it != "ask" } ?: "1080"
         val a = (prefs.getString("language", "Sub") ?: "Sub").takeIf { it != "ask" } ?: "Sub"
         val s = preferredServerNumber(context)
+        wifiGate { downloadSelectedNow(q, a, s) }
+    }
+
+    private fun downloadSelectedNow(q: String, a: String, s: Int) {
+        val chosen = rows?.filter { selected.contains(it.number) } ?: return
         scope.launch {
             var ok = 0
             var firstError: String? = null
@@ -6619,7 +6868,7 @@ private class EpisodeListState(
                 val outcome = runPull(
                     row.info.copy(audio = audioCode(a)), row.anilistId, row.fromMediaIndex,
                     if (row.fromMediaIndex) null else fallbackServer,
-                    q, s, wifiOverride = true, notifyDowngrade = false,
+                    q, s, wifiOverride = false, notifyDowngrade = false,
                 )
                 when (outcome) {
                     is ResolveOutcome.Enqueued -> {
@@ -7123,6 +7372,39 @@ private fun LazyListScope.EpisodeList(state: EpisodeListState) {
 // pulls with the sheet's choices; dismiss pulls nothing.
 @Composable
 private fun EpisodeListDialogs(state: EpisodeListState) {
+    // 2.0-dev2.34: first-download Wi-Fi popup (see wifiGate).
+    if (state.showWifiPopup) {
+        Dialog(onDismissRequest = { state.onWifiCancel() }) {
+            Column(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(20.dp),
+            ) {
+                Text("You're not on Wi-Fi", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold, fontFamily = HeadingFont)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Downloads are set to Wi-Fi only. Continue on mobile data instead? Anipull will remember your choice — you can change it anytime in Settings → Downloads.",
+                    color = Muted, fontSize = 13.sp, lineHeight = 19.sp,
+                )
+                Spacer(Modifier.height(16.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)).background(Pink)
+                        .clickable { state.onWifiChoice(continueOnCellular = true) }.padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Continue on mobile data", color = OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp)).border(1.dp, Pink, RoundedCornerShape(999.dp))
+                        .clickable { state.onWifiChoice(continueOnCellular = false) }.padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Wait for Wi-Fi", color = Pink, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
+                        .clickable { state.onWifiCancel() }.padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Cancel", color = Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
     // 2.0-dev1.3: the check needed a human tap — show the page
     // itself once so the user can tap the checkbox, then Done.
     if (state.showClearanceDialog) {
@@ -7159,6 +7441,8 @@ private fun EpisodeListDialogs(state: EpisodeListState) {
             onDismiss = { state.cancelSheetWarms(row); state.onConfirmDismiss() },
             onConfirm = { q, a, s -> state.onConfirm(q, a, s) },
             onWarmSize = { q, a, s -> state.warmSizeFor(row, q, a, s) },
+            sweep = state.sweep,
+            onCompareAll = { q, a, cb -> state.compareAll(row, q, a, cb) },
         )
     }
 }
@@ -7562,6 +7846,83 @@ private fun RowScope.EpisodeGridCell(
 // if one appears, then Done — the app harvests the session cookie
 // from the native store and never asks again until it expires.
 // Back / outside-tap / Cancel all dismiss without claiming success.
+// 2.0-dev2.34: Server 3 verification prompt, JS's exact flow:
+// after first setup, wait a couple of seconds, explain Server
+// 3 needs a one-time human check, Yes/No (No in red). No ->
+// explain it's one-time and takes seconds; No again -> never
+// bother again. Completed -> only re-ask when the stored
+// clearance is actually gone (expired/rejected), saying so.
+// Wording never names the source (standing UI rule).
+@Composable
+private fun Server3VerifyPrompt() {
+    val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences("anipull_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var stage by remember { mutableStateOf(0) } // 0 hidden, 1 ask, 2 explain, 3 checking
+    val everDone = remember { prefs.getBoolean("s3_verify_done", false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(2_500)
+        val declines = prefs.getInt("s3_verify_declines", 0)
+        if (declines < 2 && CloudflareClearance.loadStored(context) == null) {
+            stage = 1
+        }
+    }
+    if (stage == 1 || stage == 2) {
+        Dialog(onDismissRequest = { /* choice required — No is the exit */ }) {
+            Column(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(20.dp),
+            ) {
+                Text(
+                    if (everDone) "Server 3 check expired" else "One quick check for Server 3",
+                    color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold, fontFamily = HeadingFont,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    when {
+                        stage == 2 -> "It's a one-time thing and takes just a couple of seconds — tap the checkbox if one appears and it closes by itself. Without it, Server 3 simply won't be used."
+                        everDone -> "Your previous Server 3 verification expired. Run it again so Server 3 keeps working? It takes a couple of seconds."
+                        else -> "Server 3 needs a quick human verification before it can be used. Want to do it now? It takes a couple of seconds."
+                    },
+                    color = Muted, fontSize = 13.sp, lineHeight = 19.sp,
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                            .border(1.dp, Color(0xFFFF3B30), RoundedCornerShape(999.dp))
+                            .clickable {
+                                if (stage == 1) stage = 2
+                                else {
+                                    prefs.edit().putInt("s3_verify_declines", 2).apply()
+                                    stage = 0
+                                }
+                            }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("No", color = Color(0xFFFF3B30), fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                    Box(
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(Pink)
+                            .clickable { stage = 3 }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Yes", color = OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+    if (stage == 3) {
+        ClearanceWebViewDialog(
+            onDone = {
+                prefs.edit().putBoolean("s3_verify_done", true).putInt("s3_verify_declines", 0).apply()
+                stage = 0
+                showToast(context, "Server 3 is ready")
+            },
+            onCancel = { stage = 0 },
+        )
+    }
+}
+
 @Composable
 internal fun ClearanceWebViewDialog(onDone: () -> Unit, onCancel: () -> Unit) {
     // 2.0-dev1.4: Done used to harvest blind — the user could tap
@@ -7592,9 +7953,16 @@ internal fun ClearanceWebViewDialog(onDone: () -> Unit, onCancel: () -> Unit) {
             if (tryFinish()) break
         }
     }
-    Dialog(onDismissRequest = onCancel) {
+    // 2.0-dev2.34: near full-height dialog — the old fixed
+    // 380dp WebView left the checkbox below the fold, so the
+    // user had to scroll with no hint and thought it was
+    // stuck. The WebView now fills the dialog.
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(20.dp),
+            modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.92f).clip(RoundedCornerShape(20.dp)).background(Card).padding(20.dp),
         ) {
             Text("One quick check", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold, fontFamily = HeadingFont)
             Spacer(Modifier.height(8.dp))
@@ -7612,7 +7980,7 @@ internal fun ClearanceWebViewDialog(onDone: () -> Unit, onCancel: () -> Unit) {
                     try { webView.stopLoading() } catch (_: Exception) { }
                     try { webView.destroy() } catch (_: Exception) { }
                 },
-                modifier = Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black),
+                modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.Black),
             )
             if (hint != null) {
                 Spacer(Modifier.height(12.dp))
@@ -8103,7 +8471,7 @@ fun DownloadSheet(title: ApiTitle, onDismiss: () -> Unit, onDownloadStarted: ((S
                 Text("Server", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (listOf(0 to "Auto") + (1..10).map { it to "Server $it" }).forEach { (n, label) ->
+                    (listOf(0 to "Auto") + (1..11).map { it to "Server $it" }).forEach { (n, label) ->
                         OutlinedButton(
                             onClick = { serverChoice = n },
                             colors = ButtonDefaults.outlinedButtonColors(

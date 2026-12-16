@@ -18,13 +18,17 @@ object ServerRegistry {
         ServerDef(1, "Fast · 1080p · Multi-audio"),
         ServerDef(2, "Direct downloads · 1080p · Soft subtitles"),
         ServerDef(3, "Direct downloads · 1080p · Hard-subbed"),
-        ServerDef(4, "Best quality · up to 2160p · Soft subtitles"),
+        ServerDef(4, "Smallest files · 1080p · Hard-subbed"),
         ServerDef(5, "Reliable · 1080p · Sub + Dub"),
         ServerDef(6, "Fast · 720p · Sub + Dub"),
         ServerDef(7, "Fast · 1080p · Sub + Dub"),
         ServerDef(8, "Soft subtitles · 1080p · Sub + Dub"),
         ServerDef(9, "Hard-subbed · 1080p · Sub + Dub"),
         ServerDef(10, "Direct downloads · 1080p · Hard-subbed"),
+        // 2.0-dev2.34: Server 11 joins — a slow-resolving
+        // hard-sub backup, gated to hard/smallest races in
+        // resolveOnly so it never taxes fastest checks.
+        ServerDef(11, "Hard-subbed backup · 1080p · Sub + Dub"),
     )
 
     fun description(number: Int): String =
@@ -38,19 +42,19 @@ object ServerRegistry {
     // or stale value falls back to the default, and any server
     // missing from a stored value is appended in default order —
     // a bad value can never silently drop a server.
-    val defaultOrder: List<Int> = (1..10).toList()
+    val defaultOrder: List<Int> = (1..11).toList()
 
     fun orderedNumbers(context: Context): List<Int> {
         val raw = context.getSharedPreferences("anipull_settings", Context.MODE_PRIVATE)
             .getString("server_order", null) ?: return defaultOrder
         val parsed = raw.split(",").mapNotNull { it.trim().toIntOrNull() }
-            .filter { it in 1..10 }.distinct()
+            .filter { it in 1..11 }.distinct()
         if (parsed.isEmpty()) return defaultOrder
         return parsed + defaultOrder.filter { it !in parsed }
     }
 
     fun saveOrder(context: Context, order: List<Int>) {
-        val clean = order.filter { it in 1..10 }.distinct()
+        val clean = order.filter { it in 1..11 }.distinct()
         val prefs = context.getSharedPreferences("anipull_settings", Context.MODE_PRIVATE)
         if (clean.isEmpty()) prefs.edit().remove("server_order").apply()
         else prefs.edit().putString("server_order", clean.joinToString(",")).apply()
@@ -66,13 +70,14 @@ object ServerRegistry {
         1 -> EpisodeSources.aniZone()
         2 -> EpisodeSources.justAnime()
         3 -> EpisodeSources.pahe(paheCookie, paheUa)
-        4 -> EpisodeSources.aniPm()
+        4 -> EpisodeSources.aniDap()
         5 -> EpisodeSources.nino2()
         6 -> EpisodeSources.aniWaves()
         7 -> EpisodeSources.anikoto()
         8 -> EpisodeSources.animeStream()
         9 -> EpisodeSources.reanime(preferSoft)
         10 -> EpisodeSources.animeHeaven()
+        11 -> EpisodeSources.aniVault()
         else -> null
     }
 }

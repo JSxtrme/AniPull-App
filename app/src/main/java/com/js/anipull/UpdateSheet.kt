@@ -407,6 +407,36 @@ fun UpdateSheet(info: UpdateInfo, currentVersionName: String, onLater: () -> Uni
         resolveApkAssetUrl(info.apkUrl)
     }
 
+    // 2.0-dev2.34: the download lives in UpdateDownloader
+    // (process-wide), not in this sheet — dismissing mid-
+    // download no longer orphans it. Reopening reattaches to
+    // the live progress here; a finished download is picked
+    // up as pendingInstallFile so the button installs it
+    // without re-downloading.
+    androidx.compose.runtime.LaunchedEffect(info.versionCode) {
+        UpdateDownloader.state.collect { dl ->
+            when (dl) {
+                is UpdateDownloadState.Downloading -> if (dl.info.versionCode == info.versionCode) {
+                    phase = UpdatePhase.Downloading
+                    downloaded = dl.bytesDone
+                    total = dl.totalBytes
+                    downloadStarted = dl.bytesDone > 0
+                    connectPhase = dl.phase
+                }
+                is UpdateDownloadState.Verifying -> if (dl.info.versionCode == info.versionCode) {
+                    phase = UpdatePhase.Downloading
+                    downloadStarted = true
+                    connectPhase = "Verifying…"
+                }
+                is UpdateDownloadState.Ready -> if (dl.info.versionCode == info.versionCode) {
+                    pendingInstallFile.value = dl.file
+                    if (phase == UpdatePhase.Downloading) phase = UpdatePhase.Idle
+                }
+                else -> Unit
+            }
+        }
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier.fillMaxWidth().fillMaxHeight(0.55f).padding(horizontal = 16.dp).padding(bottom = 24.dp),

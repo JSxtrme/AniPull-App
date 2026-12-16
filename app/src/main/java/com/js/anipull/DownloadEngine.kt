@@ -2089,7 +2089,9 @@ object DownloadEngine {
 
     // --- Network state ---------------------------------------------------
 
-    private fun isWifiConnected(context: Context): Boolean {
+    // 2.0-dev2.34: internal so the first-download Wi-Fi popup
+    // in App.kt asks the same question the gate asks.
+    internal fun isWifiConnected(context: Context): Boolean {
         return try {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false

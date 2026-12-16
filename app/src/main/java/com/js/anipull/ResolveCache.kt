@@ -31,6 +31,7 @@ object ResolveCache {
         2 -> 24 * 3600_000L // JustAnime: signed URLs live ~13 days
         5 -> 3600_000L // Nino 2: constructed URL, no inherent expiry
         9 -> 300_000L // ReAnime: signed master URL, expiry unknown — 5 min
+        11 -> 1800_000L // AniVault: signed URLs live ~4 h — 30 min cap
         else -> 600_000L // 10 min default
     }
 
@@ -92,7 +93,9 @@ object ResolveCache {
         // The winner must match the requested first server: an
         // explicit preferred server, or the list server when the row
         // came from a server list. Auto accepts any winner.
-        val first = listServer ?: preferred.takeIf { it in 1..10 }
+        // 2.0-dev2.34: a manual pick FORCES that server, so it
+        // outranks the list server for cache acceptance too.
+        val first = preferred.takeIf { it in 1..11 } ?: listServer
         if (first != null && entry.serverNumber != first) return null
         DownloadLogs.log("RESOLVE", "cache HIT: Server ${entry.serverNumber}, age ${ageMs}ms")
         // 2.0-dev2.7: a cached link bypasses the race, so the race's
@@ -166,7 +169,7 @@ object ResolveCache {
                     // HLS downloader enforces the variant floor
                     // pre-download, so an untagged HLS link is safe.
                     if (link is ResolvedLink.DirectMp4 && link.actualQuality == null) return@forEach
-                    val server = e.optInt("server", 0).takeIf { it in 1..10 } ?: return@forEach
+                    val server = e.optInt("server", 0).takeIf { it in 1..11 } ?: return@forEach
                     val at = e.optLong("at", 0)
                     if (at <= 0 || now - at < 0 || now - at > ttlMs(server)) return@forEach
                     mem[key] = Entry(link, server, at)
