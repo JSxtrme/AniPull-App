@@ -69,20 +69,20 @@
     ]
   },
   "dev": {
-    "versionCode": 95,
-    "versionName": "2.0-dev2.34",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.34/anipull-2.0-dev2.34.apk",
-    "sha256": "0e82b6f776b76db8b82589e5190304c66c06cbe03a8f63072d730b86bdf533ea",
+    "versionCode": 96,
+    "versionName": "2.0-dev2.35",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.35/anipull-2.0-dev2.35.apk",
+    "sha256": "93f8ee923aa01ccc3d0f881ea907e3845bf14ab13424fa23bf7b21be5b06ea42",
     "features": [
-      "Two smaller hard-subbed servers: Server 4 (smallest files yet) and Server 11 (backup for hard-subs/smallest mode).",
-      "The download card now animates the server check live, and Compare all shows every server's real size.",
-      "Picking a server now really uses only that server.",
-      "First download off Wi-Fi asks before using mobile data, and remembers your choice.",
-      "Server 3's check stays trusted for weeks, and the app offers it once after setup."
+      "The download card now shows all 11 servers as tiles with each size appearing under its tile as it lands.",
+      "Compare all shows sizes it already knows instantly and only checks the rest.",
+      "The episode you picked is checked first at full speed \u2014 background warming no longer slows it down."
     ],
     "fixes": [
-      "Size checks no longer stall on a hanging server, and small hard-subbed files get their full chance to win.",
-      "Update downloads are much faster, and closing the update card no longer loses progress."
+      "Server tiles no longer flip between results from different quality/audio checks.",
+      "Clearer wording: \"Checking all servers\u2026\", \"Best match\", and \"Ready\" when the size was already known.",
+      "A slow server check now truly stops at its time limit instead of dragging the size check.",
+      "Smallest-file mode no longer picks a huge file just because a smaller server's size was unknown."
     ]
   }
 }
