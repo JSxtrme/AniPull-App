@@ -69,14 +69,15 @@
     ]
   },
   "dev": {
-    "versionCode": 93,
-    "versionName": "2.0-dev2.32",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.32/anipull-2.0-dev2.32.apk",
-    "sha256": "c85e1727310592b9f5272c646730840e390d4d6b247e84a19e936a5c87a05a47",
+    "versionCode": 94,
+    "versionName": "2.0-dev2.33",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.33/anipull-2.0-dev2.33.apk",
+    "sha256": "ed7b5847dfecd67afe1c16252990e646e738a21d67d3710a3b06a072854a6768",
     "features": [
-      "Server 9 is a brand-new source with hard-subbed 1080p files \u2014 noticeably smaller downloads for newer titles, sub and dub.",
-      "Size checking is faster again: backup servers now start checking in the background instead of waiting their turn."
+      "Settings > Sources now has a temporary \"Clear Server 3 now\" button \u2014 tap it before a session and Server 3 joins downloads normally."
     ],
-    "fixes": []
+    "fixes": [
+      "Server 9 works now: its files were failing to unlock on the phone, so downloads fell back to bigger files. The smaller hard-subbed 1080p files should win again."
+    ]
   }
 }
