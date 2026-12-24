@@ -138,6 +138,38 @@ object ResolveCache {
         if (link is ResolvedLink.DirectMp4 && link.actualQuality == null) return
         loadLocked(context)
         val key = cacheKey(titleId, number, audio, quality, preferSmaller, preferDirect, preferSoft, preferLargest)
+        // Smallest-wins (smallest-file mode only — the key's size
+        // letter is "s" exactly when preferSmaller is set, so the
+        // flag IS the mode; largest/fastest/direct/soft keep
+        // last-write, since those modes may prefer a larger or
+        // direct file): a later resolve under the same key — e.g.
+        // a forced/compare pick of a bigger file — must not evict
+        // a smaller known-size win that is still inside its TTL,
+        // or the next Auto tap re-downloads the bloated encode
+        // the smallest compare already beat. Only when BOTH sizes
+        // are known (an unknown-size store still refreshes), and
+        // never against the same server (its own refresh always
+        // lands, even if the new size reads larger) or a
+        // same-or-smaller file. Lookup's first-server rule means
+        // keeping the smaller entry never overrides an explicit
+        // server choice — it just is not served for one.
+        if (preferSmaller) {
+            val existing = mem[key]
+            val existingSize = existing?.link?.sizeBytes()
+            val newSize = link.sizeBytes()
+            val existingAgeMs = existing?.let { System.currentTimeMillis() - it.resolvedAtMs }
+            if (existing != null && existing.serverNumber != server &&
+                existingSize != null && newSize != null && existingSize < newSize &&
+                existingAgeMs != null && existingAgeMs in 0..ttlMs(existing.serverNumber)
+            ) {
+                DownloadLogs.log(
+                    "RESOLVE",
+                    "cache store kept smaller existing Server ${existing.serverNumber} " +
+                        "(${existing.link.sizeLabel()}) over Server $server (${link.sizeLabel()}) — smallest-file mode",
+                )
+                return
+            }
+        }
         mem[key] = Entry(link, server, System.currentTimeMillis())
         // Cap: drop the oldest entries first.
         while (mem.size > MAX_ENTRIES) {

@@ -1004,6 +1004,21 @@ object MultiSourceResolver {
             exactCandidates.mapNotNull { it.link.sizeBytes() }.minOrNull()
         fun sizeSettled(): Boolean = preferSmaller &&
             (bestKnownSizeBytes()?.let { it <= goodSizeThresholdBytes(requestedHeight) } == true)
+        // Server 2 is held for longer than the other hard-sub
+        // servers: it is the one that routinely lands the small
+        // file, so settling at grace+4 s while it is still racing
+        // can crown a much larger parked exact. The hold is
+        // bounded by the batch's existing hard deadline (phase
+        // deadline in phase 1, else the batch wait) — it never
+        // extends the wait past a deadline that already existed;
+        // the batch-wait fallback only covers the unbounded
+        // single-server shape, where no other exact can be parked.
+        val server2HoldUntilMs = hardDeadlineMs ?: (batchStartMs + RESOLVE_BATCH_WAIT_MS)
+        var loggedServer2Hold = false
+        fun server2StillOut(): Boolean =
+            group.any { it.serverNumber == 2 } && 2 !in arrivedNumbers
+        fun tinyBest(): Boolean = (bestKnownSizeBytes() ?: Long.MAX_VALUE) <=
+            200L * 1024 * 1024 * requestedHeight.coerceIn(360, 1080) / 1080
         fun settleEarlyIfReady() {
             // 2.0-dev2.34: don't settle while a hard-sub server
             // is still proving — its whole point is a smaller
@@ -1011,13 +1026,28 @@ object MultiSourceResolver {
             // cancelled at ~5.1 s this way). Bounded: at most
             // 4 s past the grace, and never when the parked
             // best is already tiny (<=200 MB at 1080p scaled).
-            val elapsed = System.currentTimeMillis() - batchStartMs
+            // Server 2 specifically is held for until it lands
+            // or the existing hard deadline hits (see above),
+            // under the same tiny-best waiver.
+            val nowMs = System.currentTimeMillis()
+            val elapsed = nowMs - batchStartMs
             val hardStillOut = pending.size < deferreds.size &&
                 group.any { it.serverNumber in HARD_SUB_SERVERS && it.serverNumber !in arrivedNumbers }
-            val tinyBest = (bestKnownSizeBytes() ?: Long.MAX_VALUE) <=
-                200L * 1024 * 1024 * requestedHeight.coerceIn(360, 1080) / 1080
+            val holdingForServer2 = !tinyBest() && server2StillOut() && nowMs < server2HoldUntilMs
             if (!waitEnded && sizeSettled() && elapsed >= RESOLVE_SIZE_GRACE_MS &&
-                (tinyBest || !hardStillOut || elapsed >= RESOLVE_SIZE_GRACE_MS + 4_000L)
+                holdingForServer2 && !loggedServer2Hold
+            ) {
+                loggedServer2Hold = true
+                DownloadLogs.log(
+                    "RESOLVE",
+                    "size compare holding for Server 2 — best parked exact is " +
+                        "${pickSmallestExact(exactCandidates, requestedHeight)?.link?.sizeLabel() ?: "?"}, " +
+                        "not settling while Server 2 is still racing (deadline in ${server2HoldUntilMs - nowMs}ms)",
+                )
+            }
+            if (!waitEnded && sizeSettled() && elapsed >= RESOLVE_SIZE_GRACE_MS &&
+                !holdingForServer2 &&
+                (tinyBest() || !hardStillOut || elapsed >= RESOLVE_SIZE_GRACE_MS + 4_000L)
             ) {
                 waitEnded = true
                 val best = pickSmallestExact(exactCandidates, requestedHeight)
@@ -1030,12 +1060,33 @@ object MultiSourceResolver {
             }
         }
         while (pending.isNotEmpty() && winner == null && !waitEnded) {
-            // Wake at the hard deadline — or at the grace point
-            // when the size compare has already settled, so a
-            // good early arrival doesn't wait out the deadline
-            // just because no further racer lands.
-            val wakeAtMs = hardDeadlineMs?.let { hard ->
-                if (sizeSettled()) minOf(hard, batchStartMs + RESOLVE_SIZE_GRACE_MS) else hard
+            // Wake at the hard deadline — or, when the size
+            // compare is ready to settle, at the earliest moment
+            // settleEarlyIfReady could actually fire (grace point,
+            // grace+4 s while a hard-sub server is out, or the
+            // Server 2 hold deadline), capped by the hard
+            // deadline. Waking at the bare grace point while a
+            // guard still blocks settling would spin the select
+            // on a 1 ms timeout until the guard lifts.
+            val wakeAtMs = if (!sizeSettled()) {
+                hardDeadlineMs
+            } else {
+                var eligibleAtMs = batchStartMs + RESOLVE_SIZE_GRACE_MS
+                if (!tinyBest()) {
+                    if (group.any { it.serverNumber in HARD_SUB_SERVERS && it.serverNumber !in arrivedNumbers }) {
+                        eligibleAtMs = maxOf(eligibleAtMs, batchStartMs + RESOLVE_SIZE_GRACE_MS + 4_000L)
+                    }
+                    if (server2StillOut()) {
+                        eligibleAtMs = maxOf(eligibleAtMs, server2HoldUntilMs)
+                    }
+                }
+                // Before the grace point, wake there first so the
+                // hold-for-Server-2 decision is logged when it is
+                // made, not silently at the deadline.
+                val graceAtMs = batchStartMs + RESOLVE_SIZE_GRACE_MS
+                val wakeCandidateMs =
+                    if (System.currentTimeMillis() < graceAtMs) graceAtMs else eligibleAtMs
+                hardDeadlineMs?.let { minOf(it, wakeCandidateMs) } ?: wakeCandidateMs
             }
             select<Unit> {
                 pending.forEach { d ->

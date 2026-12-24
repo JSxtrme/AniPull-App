@@ -313,7 +313,7 @@ fun LogoRow(
             // Orbit logo is pink on black — the old pink chip would hide
             // the pink ring and sparkle, leaving nothing visible.
             androidx.compose.foundation.Image(
-                painter = painterResource(R.drawable.ic_launcher_foreground),
+                painter = painterResource(R.drawable.ic_launcher_fg),
                 contentDescription = "Anipull icon",
                 modifier = Modifier.size(iconSize),
             )
@@ -3312,7 +3312,7 @@ fun LoadingScreen() {
                     contentAlignment = Alignment.Center,
                 ) {
                     androidx.compose.foundation.Image(
-                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        painter = painterResource(R.drawable.ic_launcher_fg),
                         contentDescription = "Anipull",
                         modifier = Modifier.size(112.dp),
                         alpha = logoAlpha,
@@ -3429,7 +3429,7 @@ fun OnboardingScreen(onFinish: () -> Unit, startPage: Int = 0) {
                         Spacer(Modifier.height(14.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             androidx.compose.foundation.Image(
-                                painter = painterResource(R.drawable.ic_launcher_foreground),
+                                painter = painterResource(R.drawable.ic_launcher_fg),
                                 contentDescription = null, modifier = Modifier.size(60.dp),
                             )
                             Spacer(Modifier.width(12.dp))
@@ -5451,11 +5451,52 @@ private fun candidateServerNumbers(context: android.content.Context, preferred: 
 // filters: Server 6 is 720p-max so it sits out 1080p races,
 // Servers 10/11 are 1080p-only, and Server 11 (slow resolve)
 // only joins hard-subs or smallest-file races.
+// Server 3 rejection hold-out: a security-check rejection means
+// the stored clearance is dead. Record it once (single-flight:
+// concurrent/duplicate rejections of the same clearance inside
+// the debounce window neither re-clear nor extend the pause),
+// clear the stored clearance ONLY if it is still the rejected
+// one (a newer clearance minted since must not be nuked), and
+// hold Server 3 out of Auto races for 10 minutes so every
+// resolve doesn't re-pay the rejection. A forced Server 3 pick
+// still attempts (raceCandidateNumbers passes it through).
+private object Server3Rejection {
+    private const val PAUSE_MS = 10L * 60 * 1000
+    private const val DEBOUNCE_MS = 60_000L
+    @Volatile private var rejectedAtMs = 0L
+    private var lastHandledMintedAtMs: Long? = null
+    private var lastHandledAtMs = 0L
+
+    fun isPaused(nowMs: Long = System.currentTimeMillis()): Boolean =
+        rejectedAtMs > 0 && nowMs - rejectedAtMs < PAUSE_MS
+
+    // Returns true when the stored clearance was cleared.
+    @Synchronized
+    fun record(context: android.content.Context, rejectedMintedAtMs: Long?): Boolean {
+        val now = System.currentTimeMillis()
+        if (rejectedMintedAtMs == lastHandledMintedAtMs &&
+            now - lastHandledAtMs < DEBOUNCE_MS
+        ) return false
+        rejectedAtMs = now
+        lastHandledAtMs = now
+        lastHandledMintedAtMs = rejectedMintedAtMs
+        // Cookie-less attempt: pause is recorded, but there is
+        // no clearance of ours to invalidate — never clear a
+        // stored one another resolve may have just minted.
+        if (rejectedMintedAtMs == null) return false
+        val stored = CloudflareClearance.loadStored(context) ?: return false
+        if (stored.mintedAtMs != rejectedMintedAtMs) return false
+        CloudflareClearance.clearStored(context)
+        return true
+    }
+}
+
 private fun raceCandidateNumbers(context: android.content.Context, preferred: Int, quality: String): List<Int> {
     if (preferred in 1..11) return listOf(preferred)
     val height = qualityHeight(quality)
     return candidateServerNumbers(context, 0).filter { n ->
         when (n) {
+            3 -> !Server3Rejection.isPaused()
             6 -> height <= 720
             10 -> height == 1080
             11 -> height == 1080 && (preferDirectDownloads(context) || preferSmallerFiles(context))
@@ -5518,12 +5559,12 @@ private fun serverChoiceLabel(number: Int): String =
 // the user doesn't need would be noise (in dev1.5 server 3 was the
 // only source, so the dialog was always needed; with 10 servers it
 // usually isn't). Done reloads, and the pending pull/season retries.
-private data class PaheClearance(val cookie: String?, val userAgent: String?, val needsUserAction: Boolean)
+private data class PaheClearance(val cookie: String?, val userAgent: String?, val needsUserAction: Boolean, val mintedAtMs: Long? = null)
 
 private suspend fun paheClearanceIfNeeded(context: android.content.Context, includePahe: Boolean): PaheClearance {
     if (!includePahe) return PaheClearance(null, null, false)
     return when (val r = CloudflareClearance.ensureClearance(context as? Activity)) {
-        is ClearanceResult.Cleared -> PaheClearance(r.clearance.cookieValue, r.clearance.userAgent, false)
+        is ClearanceResult.Cleared -> PaheClearance(r.clearance.cookieValue, r.clearance.userAgent, false, r.clearance.mintedAtMs)
         ClearanceResult.NeedsUserAction -> PaheClearance(null, null, true)
         ClearanceResult.Failed -> PaheClearance(null, null, false)
     }
@@ -5732,6 +5773,7 @@ private suspend fun resolveOnly(
     listServer: Int? = null, // server that served the fallback list, tried first
     onAttempt: ((Int) -> Unit)? = null, // fires with each server number as it is tried
     onRacerDone: ((Int, ResolvedLink) -> Unit)? = null, // 2.0-dev2.34: sweep feed
+    forceFresh: Boolean = false, // explicit Auto recheck: bypass the cache lookup (win still stored)
 ): ResolveAttempt {
     // 2.0-dev1.5: Cronet needs the app context registered before
     // the first server-3 call (MainActivity does this at launch;
@@ -5751,8 +5793,10 @@ private suspend fun resolveOnly(
     // TTL: Pahe 90 s, never an expired Pahe link) skips the whole
     // chain AND the clearance ensure, so a repeat tap is instant.
     // A miss behaves exactly like no cache at all.
-    ResolveCache.lookup(context, title.id, episode.number, episode.audio, quality, preferred, listServer, preferSmaller, preferDirect, preferSoft, preferLargest)?.let {
-        return ResolveAttempt(it, false)
+    if (!forceFresh) {
+        ResolveCache.lookup(context, title.id, episode.number, episode.audio, quality, preferred, listServer, preferSmaller, preferDirect, preferSoft, preferLargest)?.let {
+            return ResolveAttempt(it, false)
+        }
     }
     // 2.0-dev2.34: forced pick = that server alone (listServer
     // no longer prepends over a manual choice); Auto gets the
@@ -5764,10 +5808,15 @@ private suspend fun resolveOnly(
     // answers with its security check, the stored clearance
     // was rejected: drop it so the next attempt re-solves
     // instead of trusting a dead cookie for 30 days.
+    // Minted-at of the clearance Server 3 is racing with; set
+    // before each phase so a rejection invalidates exactly that
+    // clearance (single-flight in Server3Rejection) and pauses
+    // Server 3 out of Auto races for 10 minutes.
+    var activeClearanceMintedAtMs: Long? = null
     val racerDone: (Int, ResolvedLink) -> Unit = { n, link ->
         if (n == 3 && link is ResolvedLink.Failed && link.message.contains("security check")) {
-            CloudflareClearance.clearStored(context)
-            DownloadLogs.log("CLEARANCE", "stored clearance rejected by Server 3 — cleared, next attempt re-solves")
+            val cleared = Server3Rejection.record(context, activeClearanceMintedAtMs)
+            DownloadLogs.log("CLEARANCE", "Server 3 rejected clearance (mintedAt=$activeClearanceMintedAtMs) — cleared=$cleared, held out of Auto races 10 min")
         }
         onRacerDone?.invoke(n, link)
     }
@@ -5788,8 +5837,9 @@ private suspend fun resolveOnly(
     // failed first race precedes the solve instead of the solve
     // preceding it.
     val storedClearance: PaheClearance? = if (3 in numbers) {
-        CloudflareClearance.loadStored(context)?.let { PaheClearance(it.cookieValue, it.userAgent, false) }
+        CloudflareClearance.loadStored(context)?.let { PaheClearance(it.cookieValue, it.userAgent, false, it.mintedAtMs) }
     } else null
+    activeClearanceMintedAtMs = storedClearance?.mintedAtMs
     val upFrontClearance = storedClearance ?: PaheClearance(null, null, false)
     val firstNumbers = if (storedClearance != null) numbers else numbers.filter { it != 3 }
     val firstCandidates = firstNumbers.mapNotNull { ServerRegistry.build(it, upFrontClearance.cookie, upFrontClearance.userAgent, preferSoft) }
@@ -5817,6 +5867,7 @@ private suspend fun resolveOnly(
     // needsClearance, exactly as the old eager path reported it.
     if (storedClearance == null && 3 in numbers) {
         val clearance = paheClearanceIfNeeded(context, true)
+        activeClearanceMintedAtMs = clearance.mintedAtMs
         val pahe = ServerRegistry.build(3, clearance.cookie, clearance.userAgent)
         if (pahe != null) {
             val paheResolved = resolveViaCandidates(title, episode, quality, anilistId, fromMediaIndex, listServer, listOf(pahe), onAttempt, preferSmaller = preferSmaller, preferDirect = preferDirect, preferSoft = preferSoft, preferLargest = preferLargest, onRacerDone = racerDone)
@@ -5971,10 +6022,25 @@ private suspend fun sheetSizeLabelForLink(link: ResolvedLink, quality: String, a
 // DownloadSheet's OutlinedButton rows; no source names anywhere —
 // servers are "Server N" only, as everywhere else.
 // 2.0-dev2.35: compact under-tile size — "198" for MB (the GIF
-// shows bare MB numbers), "1.2G" for GB, estimate "~" kept.
+// shows bare MB numbers), "1.2G" for GB. The estimate "~" is
+// dropped on tiles only; Size/status lines keep it.
+// Numeric MB for comparing size labels ("~198 MB", "1.2 GB");
+// null when the label carries no parseable size.
+private fun sizeLabelMb(label: String?): Double? {
+    if (label == null) return null
+    val m = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(KB|MB|GB|B)").find(label) ?: return null
+    val value = m.groupValues[1].toDoubleOrNull() ?: return null
+    return when (m.groupValues[2]) {
+        "GB" -> value * 1024
+        "MB" -> value
+        "KB" -> value / 1024
+        else -> value / (1024.0 * 1024.0)
+    }
+}
+
 private fun tileSizeText(label: String?): String? {
     if (label == null) return null
-    return label.removeSuffix(" MB").replace(" GB", "G").replace(" KB", "K")
+    return label.removePrefix("~").removeSuffix(" MB").replace(" GB", "G").replace(" KB", "K")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -5991,7 +6057,7 @@ private fun EpisodeDownloadSheet(
     // (threaded in from EpisodeListDialogs, which owns the state).
     // Null = no warmer available; the sheet then shows a size only
     // when a link is already cached for the combo.
-    onWarmSize: ((quality: String, audio: String, server: Int) -> Unit)? = null,
+    onWarmSize: ((quality: String, audio: String, server: Int, force: Boolean) -> Unit)? = null,
     // 2.0-dev2.34: live sweep states + opt-in compare-all.
     sweep: Map<Int, SweepResult> = emptyMap(),
     // 2.0-dev2.35: cached-at-open / settled notifications so the
@@ -5999,6 +6065,9 @@ private fun EpisodeDownloadSheet(
     // and compare-all receives sweep-known sizes to show instantly.
     onSweepCached: ((winner: Int?, sizeLabel: String?) -> Unit)? = null,
     onSweepSettled: (() -> Unit)? = null,
+    // Compare-all found a better size: mark that tile Done
+    // (winner fill itself derives from winnerServer/sheetSize).
+    onSweepWinner: ((winner: Int, sizeLabel: String) -> Unit)? = null,
     onCompareAll: ((quality: String, audio: String, known: Map<Int, String>, onResult: (Int, String?) -> Unit) -> Unit)? = null,
 ) {
     var quality by remember(row.number) { mutableStateOf(initialQuality) }
@@ -6036,8 +6105,31 @@ private fun EpisodeDownloadSheet(
     var sizeFromCache by remember(row.number) { mutableStateOf(false) }
     var compare by remember(row.number) { mutableStateOf<Map<Int, String?>?>(null) }
     var compareGen by remember(row.number) { mutableStateOf(0) }
+    // Explicit Auto-tap recheck: the tap bumps the nonce (works
+    // Auto-while-Auto and forced->Auto); the effect treats only
+    // a nonce it has not handled yet as explicit, so first
+    // composition and later chip changes keep using the cache.
+    var recheckNonce by remember(row.number) { mutableStateOf(0) }
+    var handledRecheckNonce by remember(row.number) { mutableStateOf(0) }
+    // Compare-all result beats the current sheet size (smaller,
+    // or bigger in largest-file mode; any known size beats an
+    // unknown one) -> it becomes the shown winner. Auto only:
+    // a forced pick's size must stay that server's own.
+    fun considerCompared(n: Int, label: String?) {
+        if (server != 0 || label == null || label == "✕") return
+        val newMb = sizeLabelMb(label) ?: return
+        val curMb = sizeLabelMb((sheetSize as? SheetSizeState.Known)?.label)
+        val beats = curMb == null || (if (preferLargestFiles(context)) newMb > curMb else newMb < curMb)
+        if (!beats) return
+        winnerServer = n
+        sheetSize = SheetSizeState.Known(label)
+        sizeFromCache = false
+        onSweepWinner?.invoke(n, label)
+    }
     LaunchedEffect(quality, audio) { compare = null; compareGen++ }
-    LaunchedEffect(quality, audio, server) {
+    LaunchedEffect(quality, audio, server, recheckNonce) {
+        val explicitRecheck = recheckNonce != handledRecheckNonce
+        handledRecheckNonce = recheckNonce
         // 2.0-dev2.14: "ask" defaults leave quality/audio blank
         // until the user picks — no size to show, and no warm to
         // run, until both are chosen.
@@ -6045,7 +6137,9 @@ private fun EpisodeDownloadSheet(
             sheetSize = SheetSizeState.Unknown
             return@LaunchedEffect
         }
-        val cached = ResolveCache.lookup(context, title.id, row.number, audio, quality, server, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
+        // Explicit recheck skips the cache branch entirely and
+        // replays the sweep; confirm/download still uses cache.
+        val cached = if (explicitRecheck) null else ResolveCache.lookup(context, title.id, row.number, audio, quality, server, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
         winnerServer = cached?.serverNumber
         val cachedLink = cached?.link
         if (cachedLink != null) {
@@ -6066,10 +6160,10 @@ private fun EpisodeDownloadSheet(
         // in-flight feeding race, and gives the selected episode
         // priority over background warms. (The old await-first
         // skip left the sweep showing the previous combo.)
-        val comboQ = quality; val comboA = audio; val comboS = server
-        onWarmSize?.invoke(quality, audio, server)
+        val comboQ = quality; val comboA = audio; val comboS = server; val comboNonce = recheckNonce
+        onWarmSize?.invoke(quality, audio, server, explicitRecheck)
         awaitInFlightResolve(title.id, row.number, audio, quality, server, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
-        if (quality != comboQ || audio != comboA || server != comboS) return@LaunchedEffect
+        if (quality != comboQ || audio != comboA || server != comboS || recheckNonce != comboNonce) return@LaunchedEffect
         onSweepSettled?.invoke()
         val landed = ResolveCache.lookup(context, title.id, row.number, audio, quality, server, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
         winnerServer = landed?.serverNumber
@@ -6115,7 +6209,13 @@ private fun EpisodeDownloadSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("360", "480", "720", "1080").forEach { q ->
                     OutlinedButton(
-                        onClick = { quality = q },
+                        onClick = {
+                            quality = q
+                            // Forced server ineligible at the new
+                            // quality (e.g. 720p-max at 1080p)
+                            // falls back to Auto.
+                            if (server in 1..11 && server !in raceCandidateNumbers(context, 0, q)) server = 0
+                        },
                         modifier = Modifier.weight(1f),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 0.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -6156,7 +6256,10 @@ private fun EpisodeDownloadSheet(
                     is SheetSizeState.Checking ->
                         Text("checking servers…", color = TextMain, fontSize = 14.sp)
                     is SheetSizeState.Unknown ->
-                        Text("couldn't check", color = Muted, fontSize = 14.sp)
+                        // Winner exists, size just unknown — say
+                        // that; "couldn't check" is only for no
+                        // winner and no size at all.
+                        Text(if (winnerServer != null) "size unknown" else "couldn't check", color = Muted, fontSize = 14.sp)
                 }
                 Spacer(Modifier.weight(1f))
                 if (onCompareAll != null && quality.isNotBlank() && (audio == "Sub" || audio == "Dub")) {
@@ -6173,10 +6276,14 @@ private fun EpisodeDownloadSheet(
                                     (r as? SweepResult.Done)?.sizeLabel?.let { n to it }
                                 }.toMap()
                                 val gen = compareGen
-                                compare = (1..11).associateWith { known[it] }
+                                compare = raceCandidateNumbers(context, 0, quality).associateWith { known[it] }
+                                // Sweep-known sizes may already
+                                // beat the shown winner.
+                                known.forEach { (n, label) -> considerCompared(n, label) }
                                 onCompareAll(quality, audio, known) { n, label ->
                                     if (gen == compareGen) {
                                         compare = (compare ?: emptyMap()) + (n to (label ?: "✕"))
+                                        considerCompared(n, label)
                                     }
                                 }
                             }
@@ -6247,7 +6354,10 @@ private fun EpisodeDownloadSheet(
                     if (server == 0) "Auto" else "Server $server only",
                     color = Pink, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                        .clickable { server = 0 }
+                        // Auto tap is also the recheck: reset to
+                        // Auto AND replay the sweep fresh, even
+                        // when already on Auto.
+                        .clickable { server = 0; recheckNonce++ }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -6262,7 +6372,7 @@ private fun EpisodeDownloadSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                (1..11).forEach { n ->
+                raceCandidateNumbers(context, 0, quality).forEach { n ->
                     val result = sweep[n]
                     val isWinner = winnerServer == n && server == 0 && sheetSize is SheetSizeState.Known
                     val filled = isWinner || server == n
@@ -6340,9 +6450,9 @@ private fun EpisodeDownloadSheet(
                     server != 0 -> "Using Server $server only"
                     sheetSize is SheetSizeState.Checking -> "Checking all servers…"
                     winnerServer != null && sizeFromCache ->
-                        "Ready · Server $winnerServer" + ((sheetSize as? SheetSizeState.Known)?.label?.let { " · $it" } ?: "")
+                        "Ready · Server $winnerServer" + ((sheetSize as? SheetSizeState.Known)?.label?.let { " · $it" } ?: " · size unknown")
                     winnerServer != null ->
-                        "Best match · Server $winnerServer" + ((sheetSize as? SheetSizeState.Known)?.label?.let { " · $it" } ?: "")
+                        "Best match · Server $winnerServer" + ((sheetSize as? SheetSizeState.Known)?.label?.let { " · $it" } ?: " · size unknown")
                     else -> "Auto picks the best match for your settings."
                 },
                 color = Muted, fontSize = 12.sp,
@@ -6754,7 +6864,13 @@ private class EpisodeListState(
                 if (acquired) warmResolvePermits.release()
             }
         }
-        val existing = resolveInFlight.putIfAbsent(key, deferred)
+        var existing = resolveInFlight.putIfAbsent(key, deferred)
+        if (existing != null && existing.isCancelled) {
+            // A cancelled warm (recheck restart, silent->feeding)
+            // must not coalesce-block its replacement.
+            resolveInFlight.remove(key, existing)
+            existing = resolveInFlight.putIfAbsent(key, deferred)
+        }
         if (existing != null) return existing
         trackSheetKey?.let { sheetWarms.getOrPut(it) { java.util.concurrent.ConcurrentHashMap.newKeySet<kotlinx.coroutines.Deferred<ResolveAttempt?>>() } += deferred }
         deferred.invokeOnCompletion {
@@ -6788,6 +6904,12 @@ private class EpisodeListState(
     // forever.
     fun settleSweep() {
         sweep = sweep.filterValues { it !is SweepResult.Checking }
+    }
+
+    // Compare-all crowned a new winner: its tile shows Done
+    // with the compared size, other tiles keep their states.
+    fun setSweepWinner(winner: Int, sizeLabel: String) {
+        sweep = sweep + (winner to SweepResult.Done(sizeLabel))
     }
 
     fun preResolveRow(row: EpisodeRow) {
@@ -6836,15 +6958,21 @@ private class EpisodeListState(
     // it resets/feeds the sweep (generation-guarded), runs with
     // priority (no permit queue), and cancels other warms. Other
     // combos warm silently behind the permit cap.
-    fun warmSizeFor(row: EpisodeRow, quality: String, audio: String, server: Int, feedSweep: Boolean = false): kotlinx.coroutines.Deferred<ResolveAttempt?> {
+    fun warmSizeFor(row: EpisodeRow, quality: String, audio: String, server: Int, feedSweep: Boolean = false, force: Boolean = false): kotlinx.coroutines.Deferred<ResolveAttempt?> {
         if (lastWarmServer != null && lastWarmServer != server) cancelSheetWarms(row)
         lastWarmServer = server
         val key = resolveCoalesceKey(title.id, row.number, audio, quality, server, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
+        if (force) {
+            resolveInFlight.remove(key)?.cancel()
+            sweepFeedingKeys.remove(key)
+        }
         var gen = -1
         if (feedSweep) {
             // Already feeding this exact combo (sheet effect +
             // warmAll both ask) — keep its generation/callbacks.
-            if (key == sweepComboKey && key in sweepFeedingKeys) {
+            // An explicit recheck (force) never coalesces: it
+            // cancels the in-flight race and replays the sweep.
+            if (!force && key == sweepComboKey && key in sweepFeedingKeys) {
                 resolveInFlight[key]?.let { return it }
             }
             sweepComboKey = key
@@ -6868,6 +6996,7 @@ private class EpisodeListState(
                             else SweepResult.Done(link.sizeLabel()))
                     }
                 },
+                forceFresh = force,
             )
         }
     }
@@ -6879,7 +7008,7 @@ private class EpisodeListState(
     // sheet and passed as [known]; only unknown/failed servers
     // are resolved here (forced, in parallel).
     fun compareAll(row: EpisodeRow, quality: String, audio: String, known: Map<Int, String>, onResult: (Int, String?) -> Unit) {
-        (1..11).filter { it !in known }.forEach { n ->
+        raceCandidateNumbers(context, 0, quality).filter { it !in known }.forEach { n ->
             preResolveScope.launch {
                 val attempt = runCatching {
                     resolveOnly(
@@ -6940,12 +7069,14 @@ private class EpisodeListState(
     fun warmAllSheetCombos(row: EpisodeRow) {
         val q0 = quality.ifBlank { "1080" }
         val a0 = initialAudio.takeIf { it == "Sub" || it == "Dub" } ?: "Sub"
-        val qualities = listOf("360", "480", "720", "1080")
+        // Warm order after the selected combo: same audio
+        // 720/480/360/1080 (selected excluded), then the other
+        // audio in the same 720/480/360/1080 order.
+        val qualities = listOf("720", "480", "360", "1080")
         val otherAudio = if (a0 == "Sub") "Dub" else "Sub"
         val others = buildList {
             qualities.filter { it != q0 }.forEach { add(it to a0) }
-            add(q0 to otherAudio)
-            qualities.filter { it != q0 }.forEach { add(it to otherAudio) }
+            qualities.forEach { add(it to otherAudio) }
         }
         // 2.0-dev2.35: selected combo FIRST and alone (priority,
         // sweep-feeding); the other combos warm silently only
@@ -7597,10 +7728,11 @@ private fun EpisodeListDialogs(state: EpisodeListState) {
             initialServer = state.initialServer,
             onDismiss = { state.onSheetDismiss(row) },
             onConfirm = { q, a, s -> state.onConfirm(q, a, s) },
-            onWarmSize = { q, a, s -> state.warmSizeFor(row, q, a, s, feedSweep = true) },
+            onWarmSize = { q, a, s, force -> state.warmSizeFor(row, q, a, s, feedSweep = true, force = force) },
             sweep = state.sweep,
             onSweepCached = { w, label -> state.setSweepCached(w, label) },
             onSweepSettled = { state.settleSweep() },
+            onSweepWinner = { w, label -> state.setSweepWinner(w, label) },
             onCompareAll = { q, a, known, cb -> state.compareAll(row, q, a, known, cb) },
         )
     }

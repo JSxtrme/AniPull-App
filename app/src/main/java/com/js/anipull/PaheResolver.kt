@@ -64,6 +64,25 @@ internal class PaheEpisodeSource(
         // (challenge HTML / 403) from no answer at all (network
         // down). Null now means only "no host answered".
         var lastResp: HttpResponse? = null
+        // Diagnostics: endpoint KIND only — the full path carries
+        // session ids / the search query, which never go in a log.
+        val endpoint = when {
+            path.startsWith("/api") -> "api"
+            path.startsWith("/play/") -> "play"
+            else -> "other"
+        }
+        // Cookie NAMES sent with the request (values never logged):
+        // normally just cf_clearance — naming it proves the replay
+        // header was actually attached, per host.
+        val sentCookieNames = clearanceCookie?.takeIf { it.isNotBlank() }
+            ?.let { raw ->
+                if (raw.contains("cf_clearance=")) {
+                    raw.split(";").map { it.trim().substringBefore("=").trim() }
+                        .filter { it.isNotEmpty() }.distinct()
+                } else {
+                    listOf("cf_clearance")
+                }
+            } ?: emptyList()
         for (host in PAHE_HOSTS) {
             pace()
             try {
@@ -73,9 +92,38 @@ internal class PaheEpisodeSource(
                     timeoutMs = 8000,
                     followRedirects = true,
                 )
+                // Per-host outcome: HTTP code, body kind (JSON vs
+                // challenge vs other HTML — a 200 challenge page
+                // is a rejection, a 200 play page is legit HTML),
+                // and cookie NAMES sent vs present in the WebView
+                // store for this host. Names only, never values;
+                // the store read is names-only via
+                // CloudflareClearance, which stays the only place
+                // touching the cookie store itself.
+                val bodyHead = resp.text.take(4096)
+                val bodyStart = bodyHead.trimStart()
+                val bodyKind = when {
+                    bodyStart.startsWith("{") || bodyStart.startsWith("[") -> "JSON"
+                    bodyHead.contains("Just a moment", ignoreCase = true) ||
+                        bodyHead.contains("cf-challenge", ignoreCase = true) ||
+                        bodyHead.contains("Attention Required", ignoreCase = true) ||
+                        bodyHead.contains("Verify you are human", ignoreCase = true) -> "challenge"
+                    resp.bytes.isEmpty() -> "empty"
+                    else -> "non-JSON"
+                }
+                DownloadLogs.log(
+                    "RESOLVE",
+                    "Server 3: $endpoint host=$host HTTP ${resp.code} body=$bodyKind " +
+                        "sentCookies=$sentCookieNames storeCookies=${CloudflareClearance.cookieNamesInStore("https://$host/")}",
+                )
                 if (resp.code == 200 && resp.bytes.isNotEmpty()) return@withContext resp
                 lastResp = resp
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                DownloadLogs.log(
+                    "RESOLVE",
+                    "Server 3: $endpoint host=$host no answer (${e.javaClass.simpleName}) " +
+                        "sentCookies=$sentCookieNames storeCookies=${CloudflareClearance.cookieNamesInStore("https://$host/")}",
+                )
                 // Next host.
             }
         }

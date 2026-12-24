@@ -75,11 +75,29 @@ object CloudflareClearance {
     private const val SOLVE_TIMEOUT_MS = 30_000L
     private const val POLL_MS = 500L
 
+    // Pause after a rejection: when the server rejects the stored
+    // clearance (challenge/403) and it is cleared via
+    // clearStoredIfMintedAt, Server 3 stays paused for this long
+    // instead of immediately re-solving in a clear/reject loop.
+    // In-memory only — a process restart is a fresh start, and a
+    // successful new solve (save) or an explicit manual clear
+    // (clearStored) lifts it early. Callers gate on isPaused().
+    const val PAUSE_AFTER_REJECTION_MS = 60_000L
+
+    @Volatile
+    private var pausedUntilEpochMs: Long = 0L
+
+    fun isPaused(nowMs: Long = System.currentTimeMillis()): Boolean =
+        nowMs < pausedUntilEpochMs
+
+    fun pausedUntilMs(): Long = pausedUntilEpochMs
+
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     // Stored clearance, only if it is still inside its TTL. Expired
     // (or missing) -> null, and the caller re-solves.
+    @Synchronized
     fun loadStored(context: Context): Clearance? {
         val p = prefs(context)
         val value = p.getString(KEY_COOKIE, null)?.takeIf { it.isNotBlank() } ?: return null
@@ -89,6 +107,13 @@ object CloudflareClearance {
         return Clearance(value, ua, minted, p.getString(KEY_HOST, PAHE_HOST) ?: PAHE_HOST)
     }
 
+    // The one persist point for a successful solve (hidden solve
+    // and the visible check dialog both land here), so this is
+    // also where a rejection pause is lifted. Logs the cookie
+    // NAMES present in the store at harvest time — never values —
+    // so a log shows whether cf_clearance arrived alone or with
+    // companion cookies the replay does not send.
+    @Synchronized
     private fun save(context: Context, clearance: Clearance) {
         prefs(context).edit()
             .putString(KEY_COOKIE, clearance.cookieValue)
@@ -96,10 +121,60 @@ object CloudflareClearance {
             .putLong(KEY_MINTED_AT, clearance.mintedAtMs)
             .putString(KEY_HOST, clearance.host)
             .apply()
+        pausedUntilEpochMs = 0L
+        DownloadLogs.log(
+            "CLEARANCE",
+            "clearance persisted (host=${clearance.host}, mintedAt=${clearance.mintedAtMs}, " +
+                "cookie names in store=${cookieNamesInStore("https://${clearance.host}/")} — values never logged)",
+        )
     }
 
+    // Explicit/manual clear (user asked to retry): no pause, and
+    // any rejection pause is lifted — the user forcing a retry
+    // outranks the cooldown.
+    @Synchronized
     fun clearStored(context: Context) {
         prefs(context).edit().clear().apply()
+        pausedUntilEpochMs = 0L
+    }
+
+    // Single-flight rejection invalidation. The caller captures
+    // the mintedAtMs of the clearance it actually raced with
+    // (loadStored()?.mintedAtMs before the race) and passes it
+    // back when the server rejects that clearance: the stored
+    // entry is cleared — and the rejection pause started — only
+    // if it is still that same mint. Concurrent rejections of
+    // the same cookie therefore clear/pause exactly once (later
+    // calls find nothing stored and return false), and a stale
+    // rejection can never wipe a newer clearance another caller
+    // already solved. Returns true only when this call cleared.
+    @Synchronized
+    fun clearStoredIfMintedAt(context: Context, mintedAtMs: Long): Boolean {
+        if (mintedAtMs <= 0L) return false
+        val storedMintedAt = prefs(context).getLong(KEY_MINTED_AT, 0L)
+        if (storedMintedAt != mintedAtMs) return false
+        prefs(context).edit().clear().apply()
+        pausedUntilEpochMs = System.currentTimeMillis() + PAUSE_AFTER_REJECTION_MS
+        DownloadLogs.log(
+            "CLEARANCE",
+            "stored clearance (mintedAt=$mintedAtMs) rejected — cleared, " +
+                "Server 3 paused for ${PAUSE_AFTER_REJECTION_MS / 1000}s",
+        )
+        return true
+    }
+
+    // Cookie NAMES (never values) currently in the WebView store
+    // for [url] — diagnostics only, so a log can show whether
+    // cf_clearance is present and which companion cookies exist
+    // that the plain-HTTP replay does not send.
+    fun cookieNamesInStore(url: String = PAHE_URL): List<String> {
+        val raw = try {
+            CookieManager.getInstance().getCookie(url)
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+        return raw.split(";").map { it.trim().substringBefore("=").trim() }
+            .filter { it.isNotEmpty() }.distinct()
     }
 
     // Read the cf_clearance token straight out of the native WebView
