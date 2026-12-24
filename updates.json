@@ -72,7 +72,7 @@
     "versionCode": 96,
     "versionName": "2.0-dev2.35",
     "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.35/anipull-2.0-dev2.35.apk",
-    "sha256": "93f8ee923aa01ccc3d0f881ea907e3845bf14ab13424fa23bf7b21be5b06ea42",
+    "sha256": "0e8420ea270f003fa9c1619eba3beed692ae8ef1c55ced094c29df9379f03b42",
     "features": [
       "The download card now shows all 11 servers as tiles with each size appearing under its tile as it lands.",
       "Compare all shows sizes it already knows instantly and only checks the rest.",
