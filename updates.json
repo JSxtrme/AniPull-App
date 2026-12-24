@@ -69,20 +69,20 @@
     ]
   },
   "dev": {
-    "versionCode": 96,
-    "versionName": "2.0-dev2.35",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.35/anipull-2.0-dev2.35.apk",
-    "sha256": "0e8420ea270f003fa9c1619eba3beed692ae8ef1c55ced094c29df9379f03b42",
+    "versionCode": 97,
+    "versionName": "2.0-dev2.36",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.36/anipull-2.0-dev2.36.apk",
+    "sha256": "29e2c651471f2cbd2a738feaf8a33cf463cf6122210942fbecd6b665521d2e40",
     "features": [
-      "The download card now shows all 11 servers as tiles with each size appearing under its tile as it lands.",
-      "Compare all shows sizes it already knows instantly and only checks the rest.",
-      "The episode you picked is checked first at full speed \u2014 background warming no longer slows it down."
+      "New app icon: pink comet on plain black, with a matching monochrome version for themed icons \u2014 updated everywhere the icon appears.",
+      "Tap Auto again to re-run the all-server size check with the full animation, even after forcing a single server.",
+      "Servers that can't serve the selected quality no longer show as tiles (e.g. the 720p-max server hides at 1080p)."
     ],
     "fixes": [
-      "Server tiles no longer flip between results from different quality/audio checks.",
-      "Clearer wording: \"Checking all servers\u2026\", \"Best match\", and \"Ready\" when the size was already known.",
-      "A slow server check now truly stops at its time limit instead of dragging the size check.",
-      "Smallest-file mode no longer picks a huge file just because a smaller server's size was unknown."
+      "Smallest-file mode no longer settles before a slower smaller file can land, and Compare all updates the best match if it finds something smaller.",
+      "The best match no longer changes to a bigger file just because a background check finished later.",
+      "Tile size labels no longer truncate, and the Ready line is honest when a size is unknown.",
+      "Server 3's security-check session gets better diagnostics and no longer loops clearing itself."
     ]
   }
 }
