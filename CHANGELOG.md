@@ -1241,3 +1241,4 @@ All notable changes to the Anipull Android app are tracked here.
   demo fallback, honest "episode pull is next" detail state.
 - Downloads demo-only from the start — the download engine /
   resolver stage has not started yet.
+
