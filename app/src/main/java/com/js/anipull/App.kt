@@ -297,28 +297,19 @@ fun AnipullTheme(content: @Composable () -> Unit) {
 @Composable
 fun LogoRow(
     modifier: Modifier = Modifier,
-    chipSize: androidx.compose.ui.unit.Dp = 28.dp,
-    iconSize: androidx.compose.ui.unit.Dp = 22.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 24.dp,
     nameSize: androidx.compose.ui.unit.TextUnit = 18.sp,
 ) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(chipSize)
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(8.dp))
-                .background(Bg),
-            contentAlignment = Alignment.Center,
-        ) {
-            // Orbit logo is pink on black — the old pink chip would hide
-            // the pink ring and sparkle, leaving nothing visible.
-            androidx.compose.foundation.Image(
-                painter = painterResource(R.drawable.ic_launcher_fg),
-                contentDescription = "Anipull icon",
-                modifier = Modifier.size(iconSize),
-            )
-        }
-        Spacer(Modifier.width(7.dp))
+        // dev2.40: no square chip — transparent comet glyph only,
+        // sized up so the subject itself reads (glyph is ~half the
+        // vector viewport, hence the larger box).
+        androidx.compose.foundation.Image(
+            painter = painterResource(R.drawable.ic_logo_glyph),
+            contentDescription = "Anipull icon",
+            modifier = Modifier.size(iconSize),
+        )
+        Spacer(Modifier.width(8.dp))
         Text(
             text = buildAnnotatedString {
                 withStyle(SpanStyle(color = Color.White)) { append("Ani") }
@@ -347,7 +338,7 @@ fun TopBar() {
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LogoRow(chipSize = 48.dp, iconSize = 38.dp, nameSize = 28.sp)
+        LogoRow(iconSize = 30.dp, nameSize = 28.sp)
     }
 }
 
@@ -1557,13 +1548,13 @@ fun HeaderSection(
             Spacer(Modifier.height(16.dp))
             Text(
                 "Find it. Pull it.",
-                color = TextMain, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont,
+                color = TextMain, fontSize = 42.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont,
                 letterSpacing = (-1).sp, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(), lineHeight = 37.sp,
             )
             Text(
                 "Keep it offline.",
-                color = Pink, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont,
+                color = Pink, fontSize = 42.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont,
                 letterSpacing = (-1).sp, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(), lineHeight = 37.sp,
             )
@@ -3306,29 +3297,29 @@ fun LoadingScreen() {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
-                        .size(120.dp)
+                        .size(108.dp)
                         .padding(top = logoOffset)
                         .background(Color.Transparent),
                     contentAlignment = Alignment.Center,
                 ) {
                     androidx.compose.foundation.Image(
-                        painter = painterResource(R.drawable.ic_launcher_fg),
+                        painter = painterResource(R.drawable.ic_logo_glyph),
                         contentDescription = "Anipull",
-                        modifier = Modifier.size(112.dp),
+                        modifier = Modifier.size(108.dp),
                         alpha = logoAlpha,
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
                 if (nameVisible) {
                     Text(
                         text = buildAnnotatedString {
                             withStyle(SpanStyle(color = Color.White)) { append("Ani") }
                             withStyle(SpanStyle(color = Pink)) { append("Pull") }
                         },
-                        fontSize = 34.sp, fontWeight = FontWeight.ExtraBold,
+                        fontSize = 42.sp, fontWeight = FontWeight.ExtraBold,
                     )
-                    Spacer(Modifier.height(20.dp))
-                    Text("Loading catalogs…", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Loading catalogs…", color = Muted, fontSize = 14.sp)
                 }
             }
         }
@@ -3429,8 +3420,8 @@ fun OnboardingScreen(onFinish: () -> Unit, startPage: Int = 0) {
                         Spacer(Modifier.height(14.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             androidx.compose.foundation.Image(
-                                painter = painterResource(R.drawable.ic_launcher_fg),
-                                contentDescription = null, modifier = Modifier.size(60.dp),
+                                painter = painterResource(R.drawable.ic_logo_glyph),
+                                contentDescription = null, modifier = Modifier.size(44.dp),
                             )
                             Spacer(Modifier.width(12.dp))
                             Text(

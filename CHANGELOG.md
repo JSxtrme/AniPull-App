@@ -1,3 +1,7 @@
+## 2.0-dev2.40 (2026-12-25, versionCode 101) — Logo scale fix
+
+JS approved mocks (Option A): header square chip removed, cropped glyph vector ic_logo_glyph (box=glyph size) at mock proportions: header 30dp, Settings footer 44dp, About 52dp; splash comet 108dp (~30% screen width), gap 8dp, title 42sp; onboarding 44dp. Launcher glow/monochrome untouched. All painterResource drawables verified vector/bitmap (no layer-list in Compose).
+
 ## 2.0-dev2.39 (2026-12-25, versionCode 100) — In-app icon transparent
 
 JS phone test dev2.38: splash square glow tile looked bad. In-app icon spots (header chip, splash, onboarding, Settings x2) back to transparent glyph only (ic_launcher_fg); launcher adaptive icon keeps K pink glow background, monochrome unchanged. ic_app_icon.xml left unused in repo to avoid a delete commit.
