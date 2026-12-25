@@ -69,13 +69,13 @@
     ]
   },
   "dev": {
-    "versionCode": 98,
-    "versionName": "2.0-dev2.37",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.37/anipull-2.0-dev2.37.apk",
-    "sha256": "c26d68455972a65d211f4c27edc62c6b098eb8fb342d77ef027cd71102307715",
-    "features": [
-      "The app icon now has a soft pink glow behind the comet \u2014 on the launcher and everywhere the icon appears in the app."
-    ],
-    "fixes": []
+    "versionCode": 99,
+    "versionName": "2.0-dev2.38",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.38/anipull-2.0-dev2.38.apk",
+    "sha256": "8b3cd28fdc88ca2622058f0883604f5ded61026d47771b9c04ec4a7943927de7",
+    "features": [],
+    "fixes": [
+      "Fixed a crash on launch introduced in the previous build. The pink glow icon stays."
+    ]
   }
 }
