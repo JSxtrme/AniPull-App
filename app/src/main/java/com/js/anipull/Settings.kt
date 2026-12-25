@@ -158,7 +158,7 @@ fun SettingsHub(onBack: () -> Unit, onOpen: (String) -> Unit) {
             }
             Spacer(Modifier.height(28.dp))
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                androidx.compose.foundation.Image(painter = painterResource(R.drawable.ic_app_icon), contentDescription = null, modifier = Modifier.size(48.dp))
+                androidx.compose.foundation.Image(painter = painterResource(R.drawable.ic_launcher_fg), contentDescription = null, modifier = Modifier.size(48.dp))
                 Spacer(Modifier.height(8.dp))
                 Text("Anipull", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont)
                 Text("Download-only anime. No streaming, no tracking.", color = Muted, fontSize = 13.sp)
@@ -1107,7 +1107,7 @@ private fun AnimatedSuccessCheck() {
 fun AboutPage() {
     val uriHandler = LocalUriHandler.current
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-        androidx.compose.foundation.Image(painter = painterResource(R.drawable.ic_app_icon), contentDescription = null, modifier = Modifier.size(72.dp))
+        androidx.compose.foundation.Image(painter = painterResource(R.drawable.ic_launcher_fg), contentDescription = null, modifier = Modifier.size(72.dp))
         Spacer(Modifier.height(12.dp))
         Text("Anipull", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont)
         Text("Download-only anime. No streaming, no tracking.", color = Muted, fontSize = 13.sp)

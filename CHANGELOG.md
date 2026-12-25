@@ -1,3 +1,7 @@
+## 2.0-dev2.39 (2026-12-25, versionCode 100) — In-app icon transparent
+
+JS phone test dev2.38: splash square glow tile looked bad. In-app icon spots (header chip, splash, onboarding, Settings x2) back to transparent glyph only (ic_launcher_fg); launcher adaptive icon keeps K pink glow background, monochrome unchanged. ic_app_icon.xml left unused in repo to avoid a delete commit.
+
 ## 2.0-dev2.38 (2026-12-25, versionCode 99) — Launch crash fix
 
 dev2.37 crashed immediately on launch: in-app icon spots used painterResource on ic_app_icon, a layer-list drawable — Compose painterResource only supports vector/bitmap, so splash composition crashed. JS: in-app icons keep the glow. ic_app_icon.xml rewritten as a single vector combining black rect + radial glow (background scaled viewport 108->1024) + all foreground paths; in-app refs stay ic_app_icon. Launcher adaptive layers/monochrome untouched.
