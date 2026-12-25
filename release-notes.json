@@ -1,1 +1,1 @@
-{"features": ["The app icon now has a soft pink glow behind the comet \u2014 on the launcher and everywhere the icon appears in the app."], "fixes": []}
+{"features": [], "fixes": ["Fixed a crash on launch introduced in the previous build. The pink glow icon stays."]}

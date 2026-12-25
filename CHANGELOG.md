@@ -1,3 +1,7 @@
+## 2.0-dev2.38 (2026-12-25, versionCode 99) — Launch crash fix
+
+dev2.37 crashed immediately on launch: in-app icon spots used painterResource on ic_app_icon, a layer-list drawable — Compose painterResource only supports vector/bitmap, so splash composition crashed. JS: in-app icons keep the glow. ic_app_icon.xml rewritten as a single vector combining black rect + radial glow (background scaled viewport 108->1024) + all foreground paths; in-app refs stay ic_app_icon. Launcher adaptive layers/monochrome untouched.
+
 ## 2.0-dev2.37 (2026-12-25, versionCode 98) — Icon pink glow, universal
 
 JS: dev2.36 icon looked bland on flat black. K variant picked from glow grid: radial pink glow behind the comet head on plain black (centre 34%/62%, radius 58%, #FF4D8D .45 -> .16 -> 0). Background drawable now black + aapt radial gradient; foreground glyph and monochrome unchanged. Universal: new ic_app_icon layer-list (background + foreground) used by header chip, splash, onboarding and Settings (both spots), matching the launcher. Phone test: launcher icon glow, themed/monochrome unchanged, in-app logo spots show the same glow.
