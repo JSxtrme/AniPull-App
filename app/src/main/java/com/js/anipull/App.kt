@@ -313,7 +313,7 @@ fun LogoRow(
             // Orbit logo is pink on black — the old pink chip would hide
             // the pink ring and sparkle, leaving nothing visible.
             androidx.compose.foundation.Image(
-                painter = painterResource(R.drawable.ic_launcher_fg),
+                painter = painterResource(R.drawable.ic_app_icon),
                 contentDescription = "Anipull icon",
                 modifier = Modifier.size(iconSize),
             )
@@ -3312,7 +3312,7 @@ fun LoadingScreen() {
                     contentAlignment = Alignment.Center,
                 ) {
                     androidx.compose.foundation.Image(
-                        painter = painterResource(R.drawable.ic_launcher_fg),
+                        painter = painterResource(R.drawable.ic_app_icon),
                         contentDescription = "Anipull",
                         modifier = Modifier.size(112.dp),
                         alpha = logoAlpha,
@@ -3429,7 +3429,7 @@ fun OnboardingScreen(onFinish: () -> Unit, startPage: Int = 0) {
                         Spacer(Modifier.height(14.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             androidx.compose.foundation.Image(
-                                painter = painterResource(R.drawable.ic_launcher_fg),
+                                painter = painterResource(R.drawable.ic_app_icon),
                                 contentDescription = null, modifier = Modifier.size(60.dp),
                             )
                             Spacer(Modifier.width(12.dp))
