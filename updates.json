@@ -69,13 +69,13 @@
     ]
   },
   "dev": {
-    "versionCode": 100,
-    "versionName": "2.0-dev2.39",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.39/anipull-2.0-dev2.39.apk",
-    "sha256": "f52a8e4f05f22f7023e7ea8ea84a42228636e91632945f1f59065c6b833e8824",
-    "features": [],
-    "fixes": [
-      "In-app logo is the clean transparent comet again; the launcher icon keeps its pink glow."
-    ]
+    "versionCode": 101,
+    "versionName": "2.0-dev2.40",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.40/anipull-2.0-dev2.40.apk",
+    "sha256": "eef708d9c3dca0a3189767b643304478851128a25394c9b1e26028de8510fcf9",
+    "features": [
+      "Bigger, cleaner logo: no square box in the header, larger comet on splash and in Settings."
+    ],
+    "fixes": []
   }
 }
