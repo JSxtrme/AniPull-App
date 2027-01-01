@@ -69,15 +69,15 @@
     ]
   },
   "dev": {
-    "versionCode": 103,
-    "versionName": "2.0-dev2.42",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.42/anipull-2.0-dev2.42.apk",
-    "sha256": "6c8200303951468353e51cbf00e1c546ff2b265956cbe47a35570605a2b117a3",
+    "versionCode": 104,
+    "versionName": "2.0-dev2.43",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.43/anipull-2.0-dev2.43.apk",
+    "sha256": "2a9aa65009b8aceaeeafe47c2de33d480344404f0c5522b88225b51bb81dc9f2",
     "features": [
-      "Long-press poster now lifts out of its slot over the blurred app behind it, like it should."
+      "Sharing an anime now sends its poster with the name already typed out."
     ],
     "fixes": [
-      "No more duplicate poster left in the grid while the long-press menu is open."
+      "SF headings are off by default now; long-press menu is cleaner without Download."
     ]
   }
 }
