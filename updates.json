@@ -69,13 +69,20 @@
     ]
   },
   "dev": {
-    "versionCode": 101,
-    "versionName": "2.0-dev2.40",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.40/anipull-2.0-dev2.40.apk",
-    "sha256": "eef708d9c3dca0a3189767b643304478851128a25394c9b1e26028de8510fcf9",
+    "versionCode": 102,
+    "versionName": "2.0-dev2.41",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.41/anipull-2.0-dev2.41.apk",
+    "sha256": "dbe9a1f7ad7d411e69066859d26e64bfb3ff43b59bb4722cc12c92f9dae9295a",
     "features": [
-      "Bigger, cleaner logo: no square box in the header, larger comet on splash and in Settings."
+      "Batch downloads: Proceed to download opens a sheet with quality, Sub/Dub, live per-episode size checks and a running total. Download anytime.",
+      "Long-press a poster: it flies to the centre over a blurred backdrop with actions underneath. Removing from Library dissolves it away.",
+      "Empty library button with confirmation.",
+      "Size now shows the best match so far while servers are still checking."
     ],
-    "fixes": []
+    "fixes": [
+      "Picking a server tile that already landed is instant and shows its real size instead of couldn't check.",
+      "Batch: already-downloaded episodes are skipped, one failure never cancels the rest, failed episodes stay selected for retry.",
+      "Server 3 sends its full session cookies and logs what its episode page actually returned."
+    ]
   }
 }
