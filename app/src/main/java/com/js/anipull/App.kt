@@ -140,6 +140,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -1739,6 +1740,10 @@ fun AnipullAppInner() {
     // content behind the long-press overlay blurs (Nuvio), read in
     // graphicsLayer phase only — no recomposition per frame.
     val holdScrim = remember { Animatable(0f) }
+    // dev2.44: root pointer tracker for hold-drag-release —
+    // observes (Initial pass, never consumes) so the overlay can
+    // hit-test the still-down finger against its options.
+    val holdPointer = remember { HoldPointerState() }
     val haptics = LocalHapticFeedback.current
     val hapticsOn = context.getSharedPreferences("anipull_settings", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true)
     // 1.9-dev5.0 QOL 3: Show Editor's Picks toggle (Layout).
@@ -2328,7 +2333,18 @@ fun AnipullAppInner() {
         )
     } else if (showLoading) {
         LoadingScreen()
-    } else Box(modifier = Modifier.fillMaxSize()) { SharedTransitionLayout(
+    } else Box(modifier = Modifier.fillMaxSize().pointerInput(holdPointer) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull()
+                if (change != null) {
+                    holdPointer.position = change.position
+                    holdPointer.down = change.pressed
+                }
+            }
+        }
+    }) { SharedTransitionLayout(
         modifier = Modifier.graphicsLayer {
             // dev2.42: blur the actual content behind the overlay
             // (36dp at full scrim), layer-phase read only.
@@ -2854,6 +2870,8 @@ fun AnipullAppInner() {
             title = title,
             anchor = anchor,
             scrim = holdScrim,
+            pointer = holdPointer,
+            hapticsOn = hapticsOn,
             isSaved = wasSaved,
             onDismiss = { holdFor = null },
             onSaveToggle = {
@@ -3135,17 +3153,36 @@ fun LibraryScreen(
         Spacer(Modifier.height(20.dp))
         if (section == "Saved") {
             if (saved.isEmpty()) {
-                Text("Nothing saved yet.", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Tap the bookmark on a title's detail page to save it for later downloading. It stays saved even if you clear the home cache.",
-                    color = Muted, fontSize = 13.5.sp, lineHeight = 19.sp,
+                // dev2.44: centred empty state, fades/slides in —
+                // no top-anchored snap after disintegration.
+                var emptyShown by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { emptyShown = true }
+                val emptyAlpha by androidx.compose.animation.core.animateFloatAsState(
+                    if (emptyShown) 1f else 0f,
+                    androidx.compose.animation.core.tween(450, easing = FastOutSlowInEasing), label = "emptyFade",
                 )
-                Spacer(Modifier.height(20.dp))
-                Box(
-                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Pink)
-                        .clickable(onClick = onBrowseHome).padding(horizontal = 20.dp, vertical = 11.dp),
-                ) { Text("Browse anime", color = OnAccent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold) }
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 32.dp).graphicsLayer {
+                            alpha = emptyAlpha
+                            translationY = (1f - emptyAlpha) * 24.dp.toPx()
+                        },
+                    ) {
+                        Text("Nothing saved yet.", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Save anime from its detail page to find it here later.",
+                            color = Muted, fontSize = 13.5.sp, lineHeight = 19.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Pink)
+                                .clickable(onClick = onBrowseHome).padding(horizontal = 20.dp, vertical = 11.dp),
+                        ) { Text("Browse anime", color = OnAccent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
             } else {
                 androidx.compose.foundation.layout.BoxWithConstraints {
                     val cardW = (maxWidth - 12.dp) / 2
@@ -3155,12 +3192,6 @@ fun LibraryScreen(
                                 pair.forEach { t ->
                                     Column(modifier = Modifier.width(cardW)) {
                                         PosterCard(t, onClick = { onOpen(t, "library-${t.id}") }, cardWidth = cardW, reverseHiddenId = hiddenId, reverseFade = 0f, slot = "library-${t.id}", onLongClick = { rect -> onLongPress?.invoke(t, rect) })
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            "Remove from Library",
-                                            color = Faint, fontSize = 12.sp,
-                                            modifier = Modifier.clickable { onRemove(t) },
-                                        )
                                     }
                                 }
                                 if (pair.size == 1) Spacer(Modifier.width(cardW))

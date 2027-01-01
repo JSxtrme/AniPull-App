@@ -13,7 +13,9 @@ package com.js.anipull
 // scrim Animatable read in graphicsLayer phase — no poster-colour
 // smear backdrop, no recomposition per frame.
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -46,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -54,7 +57,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,11 +83,20 @@ private val ExpandSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBou
 private val CollapseSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f, visibilityThreshold = 0.0005f)
 private val MenuSpring = spring<Float>(dampingRatio = 0.8f, stiffness = 420f)
 
+// dev2.44: root pointer state fed by AppInner's Initial-pass
+// observer — position in root coords, never consumed.
+class HoldPointerState {
+    var position by mutableStateOf<Offset?>(null)
+    var down by mutableStateOf(false)
+}
+
 @Composable
 fun LongPressOverlay(
     title: ApiTitle,
     anchor: Rect?,
     scrim: Animatable<Float, *>,
+    pointer: HoldPointerState,
+    hapticsOn: Boolean,
     isSaved: Boolean,
     onDismiss: () -> Unit,
     onSaveToggle: () -> Unit,
@@ -106,6 +123,53 @@ fun LongPressOverlay(
             launch { scrim.animateTo(0f, tween(260, easing = FastOutSlowInEasing)) }
             progress.animateTo(0f, CollapseSpring)
             after()
+        }
+    }
+
+    fun saveAction() {
+        if (isSaved) {
+            if (!disintegrating && !closing) {
+                disintegrating = true
+                scope.launch {
+                    launch { menu.animateTo(0f, tween(160)) }
+                    launch { scrim.animateTo(0f, tween(900, easing = FastOutSlowInEasing)) }
+                }
+            }
+        } else close(onSaveToggle)
+    }
+    fun detailsAction() = close(onDetails)
+    fun shareAction() = close(onShare)
+
+    // dev2.44 hold-drag-release: finger still down from the
+    // long-press; dragging over an option highlights it, lifting
+    // on it triggers it. Lifting elsewhere just disarms — menu
+    // stays open for a normal tap.
+    val optionBounds = remember { arrayOfNulls<Rect>(3) }
+    var hovered by remember { mutableStateOf<Int?>(null) }
+    var dragArmed by remember { mutableStateOf(pointer.down) }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(pointer.position, pointer.down) {
+        if (!dragArmed || closing || disintegrating) return@LaunchedEffect
+        if (pointer.down) {
+            val pos = pointer.position
+            val hit = if (pos != null && menu.value > 0.6f) {
+                optionBounds.indexOfFirst { it != null && it.contains(pos) }.takeIf { it >= 0 }
+            } else null
+            if (hit != hovered) {
+                hovered = hit
+                if (hit != null && hapticsOn) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            }
+        } else {
+            dragArmed = false
+            val hit = hovered
+            hovered = null
+            when (hit) {
+                0 -> saveAction()
+                1 -> detailsAction()
+                2 -> shareAction()
+            }
         }
     }
 
@@ -150,7 +214,9 @@ fun LongPressOverlay(
                 .graphicsLayer {
                     val radius = 16f + (20f - 16f) * progress.value.coerceIn(0f, 1f)
                     shape = RoundedCornerShape(radius.dp)
-                    clip = true
+                    // dev2.44: no clip while disintegrating — ash
+                    // must drift past the poster rect (Nuvio).
+                    clip = !disintegrating
                 }
                 .clickable(enabled = !disintegrating && !closing) { close(onDetails) },
         ) {
@@ -195,31 +261,53 @@ fun LongPressOverlay(
                     .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                     .padding(vertical = 4.dp),
             ) {
-                OverlayRow(if (isSaved) "Remove from Library" else "Save to Library", destructive = isSaved) {
-                    if (isSaved) {
-                        if (!disintegrating) {
-                            disintegrating = true
-                            scope.launch {
-                                launch { menu.animateTo(0f, tween(160)) }
-                                launch { scrim.animateTo(0f, tween(900, easing = FastOutSlowInEasing)) }
-                            }
-                        }
-                    } else close(onSaveToggle)
-                }
-                OverlayRow("Details") { close(onDetails) }
-                OverlayRow("Share") { close(onShare) }
+                OverlayRow(
+                    if (isSaved) "Remove from Library" else "Save to Library",
+                    destructive = isSaved, highlighted = hovered == 0,
+                    onBounds = { optionBounds[0] = it },
+                ) { saveAction() }
+                OverlayRow("Details", highlighted = hovered == 1, onBounds = { optionBounds[1] = it }) { detailsAction() }
+                OverlayRow("Share", highlighted = hovered == 2, onBounds = { optionBounds[2] = it }) { shareAction() }
             }
         }
     }
 }
 
 @Composable
-private fun OverlayRow(label: String, destructive: Boolean = false, onClick: () -> Unit) {
+private fun OverlayRow(
+    label: String,
+    destructive: Boolean = false,
+    highlighted: Boolean = false,
+    onBounds: (Rect) -> Unit = {},
+    onClick: () -> Unit,
+) {
+    // dev2.44: hold-drag hover = accent fill + bouncy pop scale.
+    val pop by animateFloatAsState(
+        if (highlighted) 1.07f else 1f,
+        spring(dampingRatio = 0.45f, stiffness = 520f), label = "rowPop",
+    )
+    val bg by animateColorAsState(
+        when {
+            highlighted && destructive -> Color(0xFFFF5A6E)
+            highlighted -> Pink
+            else -> Color.Transparent
+        },
+        tween(140), label = "rowBg",
+    )
     Text(
         label,
-        color = if (destructive) Color(0xFFFF5A6E) else TextMain,
+        color = when {
+            highlighted -> Color.White
+            destructive -> Color(0xFFFF5A6E)
+            else -> TextMain
+        },
         fontSize = 14.sp, fontWeight = FontWeight.Bold,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+        modifier = Modifier.fillMaxWidth()
+            .onGloballyPositioned { onBounds(it.boundsInRoot()) }
+            .graphicsLayer { scaleX = pop; scaleY = pop }
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
     )
 }
@@ -261,7 +349,32 @@ private fun DisintegratingPoster(
         if (active == null) {
             content()
         } else {
-            Canvas(Modifier.fillMaxSize()) { drawAsh(active, progress.value, size) }
+            // dev2.44: canvas enlarged by 60% each side and
+            // placed overflowing the poster box — particles
+            // drift past the rect, no boxy clip edge.
+            Canvas(
+                Modifier.fillMaxSize().layout { measurable, constraints ->
+                    val padX = (constraints.maxWidth * 0.6f).roundToInt()
+                    val padY = (constraints.maxHeight * 0.6f).roundToInt()
+                    val placeable = measurable.measure(
+                        androidx.compose.ui.unit.Constraints.fixed(
+                            constraints.maxWidth + padX * 2,
+                            constraints.maxHeight + padY * 2,
+                        ),
+                    )
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.place(-padX, -padY)
+                    }
+                },
+            ) {
+                val padX = size.width / 2.2f * 0.6f
+                val padY = size.height / 2.2f * 0.6f
+                drawAsh(
+                    active, progress.value,
+                    Size(size.width - padX * 2, size.height - padY * 2),
+                    Offset(padX, padY),
+                )
+            }
         }
     }
 }
@@ -309,6 +422,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAsh(
     field: AshField,
     progress: Float,
     canvasSize: Size,
+    origin: Offset = Offset.Zero,
 ) {
     val tileW = canvasSize.width / field.cols
     val tileH = canvasSize.height / field.rows
@@ -321,8 +435,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawAsh(
         val row = i / field.cols
         val drift = local * local * field.speed[i]
         val swirl = sin(field.swirlPhase[i] + local * 9f) * field.swirlAmp[i] * local
-        val x = col * tileW + field.dirX[i] * drift * canvasSize.width * 0.35f + swirl
-        val y = row * tileH + field.dirY[i] * drift * canvasSize.height * 0.3f +
+        val x = origin.x + col * tileW + field.dirX[i] * drift * canvasSize.width * 0.55f + swirl
+        val y = origin.y + row * tileH + field.dirY[i] * drift * canvasSize.height * 0.45f +
             cos(field.swirlPhase[i] + local * 7f) * field.swirlAmp[i] * 0.6f * local
         val alpha = (1f - local).coerceIn(0f, 1f)
         val shrink = 1f - local * 0.7f
