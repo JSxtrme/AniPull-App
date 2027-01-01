@@ -1,1 +1,1 @@
-{"features": ["Long-press poster now lifts out of its slot over the blurred app behind it, like it should."], "fixes": ["No more duplicate poster left in the grid while the long-press menu is open."]}
+{"features": ["Sharing an anime now sends its poster with the name already typed out."], "fixes": ["SF headings are off by default now; long-press menu is cleaner without Download."]}

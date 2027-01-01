@@ -231,7 +231,7 @@ private val SFHeadingFamily = FontFamily(
 object AccentState { var color by mutableStateOf(Color(0xFFFF4D8D)) }
 object ThemeState {
     var amoled by mutableStateOf(false)
-    var sfHeadings by mutableStateOf(true)
+    var sfHeadings by mutableStateOf(false)
     var reduceMotion by mutableStateOf(false)
     var lightMode by mutableStateOf(false)
 }
@@ -272,7 +272,12 @@ fun loadThemePrefs(context: android.content.Context) {
     val hex = pr.getString("accent_hex", "FF4D8D") ?: "FF4D8D"
     try { AccentState.color = Color(("FF" + hex).toLong(16)) } catch (_: Exception) { }
     ThemeState.amoled = pr.getBoolean("amoled", false)
-    ThemeState.sfHeadings = pr.getBoolean("sf_headings", true)
+    // dev2.43: SF headings off by default; force off once for
+    // existing users (migration flag), re-enable allowed after.
+    if (!pr.getBoolean("sf_headings_migrated_v104", false)) {
+        pr.edit().putBoolean("sf_headings", false).putBoolean("sf_headings_migrated_v104", true).apply()
+    }
+    ThemeState.sfHeadings = pr.getBoolean("sf_headings", false)
     ThemeState.reduceMotion = pr.getBoolean("reduce_motion", false)
     ThemeState.lightMode = pr.getBoolean("light_mode", false)
 }
@@ -2856,8 +2861,7 @@ fun AnipullAppInner() {
                 Toast.makeText(context, if (wasSaved) "Removed from Library" else "Saved to Library", Toast.LENGTH_SHORT).show()
                 holdFor = null
             },
-            onDownload = { holdFor = null; sheetFor = title },
-            onShare = { shareText(context, title.title); holdFor = null },
+            onShare = { shareTitle(context, title); holdFor = null },
             onDetails = { holdFor = null; openTitle(title, "hold-${title.id}") },
         )
     }

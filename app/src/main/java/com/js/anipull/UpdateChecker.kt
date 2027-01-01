@@ -821,3 +821,38 @@ const val SHARE_ANIPULL_MESSAGE =
     "Anipull — Download anime, no streaming, no tracking, upto 1080p, sub + dub. Check it out now\nhttps://github.com/JSxtrme/AniPull-App"
 
 fun shareAnipull(context: Context) = shareText(context, SHARE_ANIPULL_MESSAGE)
+
+/** dev2.43: share a title as poster image + prefilled text (name +
+ * locked message). Reuses the poster disk cache
+ * (cacheDir/posters/<url.hashCode>.jpg, loadPoster populates it on
+ * miss) via the existing FileProvider — no new dependency, no size
+ * cost. Falls back to text-only if the poster can't be fetched.
+ * Note: some target apps ignore EXTRA_TEXT with an image stream;
+ * that is the receiving app's choice, nothing more we can do. */
+fun shareTitle(context: Context, title: ApiTitle) {
+    val text = title.title + "\n" + SHARE_ANIPULL_MESSAGE
+    val poster = title.poster
+    if (poster.isNullOrBlank()) { shareText(context, text); return }
+    CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+        val file = withContext(Dispatchers.IO) {
+            val f = File(File(context.cacheDir, "posters"), "${poster.hashCode()}.jpg")
+            if (!f.exists() || f.length() == 0L) loadPoster(poster, context)
+            f.takeIf { it.exists() && it.length() > 0 }
+        }
+        if (file == null) { shareText(context, text); return@launch }
+        try {
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/*"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, text)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (_: Exception) {
+            shareText(context, text)
+        }
+    }
+}

@@ -5,6 +5,8 @@
      2.0-dev1.0: also serves completed downloads (below). -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <!-- dev2.43: poster disk cache, shared as image. -->
+    <cache-path name="posters" path="posters/" />
     <!-- 2.0-dev1.0: completed downloads live in
          getExternalFilesDir(DIRECTORY_DOWNLOADS)/Anipull/ and are
          opened via FileProvider (ACTION_VIEW, video/mp4). -->

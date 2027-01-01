@@ -250,7 +250,7 @@ fun AppearancePage() {
     val prefs = SettingsPrefs()
     var accentHex by remember { mutableStateOf(prefs.getString("accent_hex", "FF4D8D") ?: "FF4D8D") }
     var amoled by remember { mutableStateOf(prefs.getBoolean("amoled", false)) }
-    var sfHeadings by remember { mutableStateOf(prefs.getBoolean("sf_headings", true)) }
+    var sfHeadings by remember { mutableStateOf(prefs.getBoolean("sf_headings", false)) }
     var reduceMotion by remember { mutableStateOf(prefs.getBoolean("reduce_motion", false)) }
     var lightMode by remember { mutableStateOf(prefs.getBoolean("light_mode", false)) }
     var showPicker by remember { mutableStateOf(false) }
@@ -940,7 +940,7 @@ fun StoragePage() {
                 Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Pink).clickable {
                     prefs.edit().clear().apply()
                     AccentState.color = Color(0xFFFF4D8D)
-                    ThemeState.amoled = false; ThemeState.sfHeadings = true; ThemeState.reduceMotion = false; ThemeState.lightMode = false
+                    ThemeState.amoled = false; ThemeState.sfHeadings = false; ThemeState.reduceMotion = false; ThemeState.lightMode = false
                     showResetConfirm = false
                     cacheMsg = "Settings reset to defaults."
                 }.padding(horizontal = 20.dp, vertical = 10.dp)) { Text("Reset", color = OnAccent, fontWeight = FontWeight.Bold) }

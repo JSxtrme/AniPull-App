@@ -83,7 +83,6 @@ fun LongPressOverlay(
     isSaved: Boolean,
     onDismiss: () -> Unit,
     onSaveToggle: () -> Unit,
-    onDownload: () -> Unit,
     onShare: () -> Unit,
     onDetails: () -> Unit,
 ) {
@@ -207,7 +206,6 @@ fun LongPressOverlay(
                         }
                     } else close(onSaveToggle)
                 }
-                OverlayRow("Download") { close(onDownload) }
                 OverlayRow("Details") { close(onDetails) }
                 OverlayRow("Share") { close(onShare) }
             }

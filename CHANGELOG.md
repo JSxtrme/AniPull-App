@@ -1,3 +1,7 @@
+## 2.0-dev2.43 (2027-01-01, versionCode 104) — Long-press menu trim, poster share, SF headings off
+
+Download removed from long-press overlay (Save/Remove, Details, Share remain). Share now sends poster image + prefilled text (title name + locked share message) via existing FileProvider and poster disk cache (cacheDir/posters, loadPoster on miss, text-only fallback; some apps ignore EXTRA_TEXT with image — receiver's choice); no new deps. SF headings: default off fresh installs, forced off once for existing users via sf_headings_migrated_v104 flag in loadThemePrefs, re-enable allowed after; reset-to-defaults also off.
+
 ## 2.0-dev2.42 (2027-01-01, versionCode 103) — Long-press overlay duplicate fix
 
 JS phone video frame-verified vs Nuvio: source poster stayed in its slot while the overlay poster grew (duplicate), and backdrop was a poster-colour smear, not blurred home. Fix: source card(s) hide (alpha 0, slot kept, title/meta too) from overlay open until dismiss flight completes — home rows/carousel/search/cached/explore/library via reverseHiddenId threading; backdrop is now the real app content blurred 36dp + 45% black scrim 260ms, scrim Animatable hoisted and read in graphicsLayer phase only (no per-frame recomposition, no live-content blur cost beyond the layer RenderEffect). Dismiss returns into the empty slot, source reappears the frame overlay leaves. Springs unchanged (340/460, menu 0.8/420), disintegration unchanged. Phone test: long-press home + library, dismiss, remove.
