@@ -77,6 +77,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -800,10 +802,10 @@ fun PosterCard(title: ApiTitle, onClick: () -> Unit, onDownloadClick: ((ApiTitle
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(title.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2, lineHeight = 16.sp, modifier = Modifier.alpha(titleAlpha).graphicsLayer { translationY = titleTransY })
+        Text(title.title, color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, minLines = 2, lineHeight = 16.sp, modifier = Modifier.alpha(titleAlpha * cardAlpha).graphicsLayer { translationY = titleTransY })
         Spacer(Modifier.height(2.dp))
         val meta = listOfNotNull(title.type, title.year).joinToString(" · ")
-        if (meta.isNotBlank()) Text(meta, color = Muted, fontSize = 11.sp, modifier = Modifier.alpha(titleAlpha).graphicsLayer { translationY = titleTransY })
+        if (meta.isNotBlank()) Text(meta, color = Muted, fontSize = 11.sp, modifier = Modifier.alpha(titleAlpha * cardAlpha).graphicsLayer { translationY = titleTransY })
     }
 }
 
@@ -1728,6 +1730,10 @@ fun AnipullAppInner() {
     // 1.9-dev5.0 QOL 1: hold popup target. Long-press on any card
     // sets this; HoldSheet (below) renders the 3-action sheet.
     var holdFor by remember { mutableStateOf<Pair<ApiTitle, Rect?>?>(null) }
+    // dev2.42: overlay scrim/blur progress hoisted so the real app
+    // content behind the long-press overlay blurs (Nuvio), read in
+    // graphicsLayer phase only — no recomposition per frame.
+    val holdScrim = remember { Animatable(0f) }
     val haptics = LocalHapticFeedback.current
     val hapticsOn = context.getSharedPreferences("anipull_settings", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true)
     // 1.9-dev5.0 QOL 3: Show Editor's Picks toggle (Layout).
@@ -1864,8 +1870,13 @@ fun AnipullAppInner() {
     // because existing PosterCard/Row/Carousel call sites still
     // pass them — they are always null / 1 now, SharedTransition
     // handles hiding in place during transition, not manual alpha.
-    val pageHiddenId: Long? = null
-    val pageHiddenFade = 1f
+    // dev2.42: while the long-press overlay is open, the source
+    // card(s) of that title hide (alpha 0, slot kept) so the flying
+    // poster is the ONE element, Nuvio-style — no duplicate left in
+    // the slot. holdFor clears only after dismiss flight completes,
+    // so the source reappears the frame the overlay leaves.
+    val pageHiddenId: Long? = holdFor?.first?.id
+    val pageHiddenFade = 0f
     // Carousel auto-scroll freeze during page transition: during
     // reverse, screen becomes null immediately, so the old
     // "screen == null" guard would let the carousel advance
@@ -2312,7 +2323,14 @@ fun AnipullAppInner() {
         )
     } else if (showLoading) {
         LoadingScreen()
-    } else Box(modifier = Modifier.fillMaxSize()) { SharedTransitionLayout {
+    } else Box(modifier = Modifier.fillMaxSize()) { SharedTransitionLayout(
+        modifier = Modifier.graphicsLayer {
+            // dev2.42: blur the actual content behind the overlay
+            // (36dp at full scrim), layer-phase read only.
+            val r = holdScrim.value.coerceIn(0f, 1f) * 36.dp.toPx()
+            renderEffect = if (r > 0.5f) BlurEffect(r, r, TileMode.Clamp) else null
+        },
+    ) {
         AnimatedContent(
             targetState = screen,
             transitionSpec = {
@@ -2348,6 +2366,7 @@ fun AnipullAppInner() {
             onBrowseHome = { goTab(Tab.Home) },
             onRemove = { toggleSave(it) },
             onLongPress = { t, rect -> onCardLongPress(t, rect) },
+            hiddenId = pageHiddenId,
             onEmptyLibrary = {
                 savedTitles = emptyList()
                 saveLibraryTitles(context, savedTitles)
@@ -2829,6 +2848,7 @@ fun AnipullAppInner() {
         LongPressOverlay(
             title = title,
             anchor = anchor,
+            scrim = holdScrim,
             isSaved = wasSaved,
             onDismiss = { holdFor = null },
             onSaveToggle = {
@@ -3042,6 +3062,7 @@ fun LibraryScreen(
     onBrowseHome: () -> Unit,
     onRemove: (ApiTitle) -> Unit,
     onLongPress: ((ApiTitle, Rect?) -> Unit)? = null,
+    hiddenId: Long? = null,
     onEmptyLibrary: () -> Unit = {},
 ) {
     // Library = manage what the user already touched. Saved = favourited
@@ -3129,7 +3150,7 @@ fun LibraryScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.animateItem()) {
                                 pair.forEach { t ->
                                     Column(modifier = Modifier.width(cardW)) {
-                                        PosterCard(t, onClick = { onOpen(t, "library-${t.id}") }, cardWidth = cardW, slot = "library-${t.id}", onLongClick = { rect -> onLongPress?.invoke(t, rect) })
+                                        PosterCard(t, onClick = { onOpen(t, "library-${t.id}") }, cardWidth = cardW, reverseHiddenId = hiddenId, reverseFade = 0f, slot = "library-${t.id}", onLongClick = { rect -> onLongPress?.invoke(t, rect) })
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             "Remove from Library",

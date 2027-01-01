@@ -8,8 +8,10 @@ package com.js.anipull
 // 45% black scrim (260ms), poster flies from its grid bounds to
 // centre, options cascade scale 0.62->1. Remove = ash
 // disintegration, 1500ms FastOutSlowIn, capped tile grid.
-// Anti-lag: blur is on a static poster backdrop layer (not live
-// content), animation reads happen in layout/draw phase only.
+// dev2.42: source card hidden by caller (empty slot, no
+// duplicate) and the REAL app content behind blurs via hoisted
+// scrim Animatable read in graphicsLayer phase — no poster-colour
+// smear backdrop, no recomposition per frame.
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -43,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -78,6 +79,7 @@ private val MenuSpring = spring<Float>(dampingRatio = 0.8f, stiffness = 420f)
 fun LongPressOverlay(
     title: ApiTitle,
     anchor: Rect?,
+    scrim: Animatable<Float, *>,
     isSaved: Boolean,
     onDismiss: () -> Unit,
     onSaveToggle: () -> Unit,
@@ -87,7 +89,6 @@ fun LongPressOverlay(
 ) {
     val progress = remember { Animatable(0f) }
     val menu = remember { Animatable(0f) }
-    val scrim = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
     var disintegrating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -124,19 +125,14 @@ fun LongPressOverlay(
         val start = anchor?.takeIf { it.width > 0f && it.height > 0f }
             ?: Rect(target.left, target.top + posterH * 0.4f, target.right, target.bottom + posterH * 0.4f)
 
-        // Blurred backdrop + scrim (static layer, cheap).
+        // Scrim only — the blur is on the real content behind
+        // (caller, driven by this same scrim Animatable).
         Box(
             Modifier.fillMaxSize()
-                .alpha(scrim.value.coerceIn(0f, 1f))
+                .graphicsLayer { alpha = scrim.value.coerceIn(0f, 1f) }
+                .background(Color.Black.copy(alpha = 0.45f))
                 .clickable(enabled = !disintegrating) { close(onDismiss) },
-        ) {
-            PosterImage(
-                title.poster,
-                Modifier.fillMaxSize().blur(36.dp),
-                with(density) { 160.dp.toPx().toInt() },
-            )
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
-        }
+        )
 
         // Flying poster.
         Box(
