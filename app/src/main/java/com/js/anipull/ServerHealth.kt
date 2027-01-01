@@ -47,7 +47,7 @@ object ServerHealth {
             Probe(
                 "https://animepahe.pw/api?m=search&q=frieren",
                 headers = mapOf(
-                    "Cookie" to "cf_clearance=${c.cookieValue}",
+                    "Cookie" to if (c.cookieValue.contains("cf_clearance=")) c.cookieValue else "cf_clearance=${c.cookieValue}",
                     "User-Agent" to c.userAgent,
                 ),
             )

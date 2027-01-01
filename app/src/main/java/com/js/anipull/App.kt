@@ -445,13 +445,13 @@ fun StatsGrid(live: Boolean, loading: Boolean = false) {
                 // to 1000006620 (verified 2026-11-02, 6700+ are 404), so
                 // "6000+" is evidence-backed and does not overstate.
                 if (loading) StatCell("···", "LOADING")
-                else StatCell("6000+", "ANIME TITLES")
+                else StatCell("7k+", "ANIME TITLES")
             }
             Box(Modifier.weight(1f)) { StatCell(ServerRegistry.servers.size.toString(), "SOURCES") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Box(Modifier.weight(1f)) { StatCell("1080p", "MAX QUALITY") }
-            Box(Modifier.weight(1f)) { StatCell("0", "TRACKERS") }
+            Box(Modifier.weight(1f)) { StatCell("4", "QUALITIES") }
+            Box(Modifier.weight(1f)) { StatCell("0", "ADS") }
         }
     }
 }
@@ -582,7 +582,7 @@ fun boundsTransformFor(durationMs: Int): BoundsTransform = BoundsTransform { ini
 
 @Composable
 @OptIn(ExperimentalSharedTransitionApi::class)
-fun PosterCard(title: ApiTitle, onClick: () -> Unit, onDownloadClick: ((ApiTitle) -> Unit)? = null, cardWidth: Dp = 118.dp, onBounds: ((Rect) -> Unit)? = null, onPosterBounds: ((Rect) -> Unit)? = null, reportBoundsOnPlace: Boolean = false, reverseHiddenId: Long? = null, reverseFade: Float = 1f, slot: String? = null, onLongClick: (() -> Unit)? = null) {
+fun PosterCard(title: ApiTitle, onClick: () -> Unit, onDownloadClick: ((ApiTitle) -> Unit)? = null, cardWidth: Dp = 118.dp, onBounds: ((Rect) -> Unit)? = null, onPosterBounds: ((Rect) -> Unit)? = null, reportBoundsOnPlace: Boolean = false, reverseHiddenId: Long? = null, reverseFade: Float = 1f, slot: String? = null, onLongClick: ((Rect?) -> Unit)? = null) {
     val cardHeight = cardWidth * 3 / 2
     // 1.9-dev4.8.2 scroll optimisation + full-card hero: bounds are
     // NO LONGER reported by onGloballyPositioned, which fires on
@@ -729,7 +729,7 @@ fun PosterCard(title: ApiTitle, onClick: () -> Unit, onDownloadClick: ((ApiTitle
             .combinedClickable(interactionSource = interaction, indication = null, onClick = {
                 coordsHolder[0]?.let { c -> safeBounds(c)?.let { onBounds?.invoke(it) } }
                 onClick()
-            }, onLongClick = { onLongClick?.invoke() }),
+            }, onLongClick = { onLongClick?.invoke(coordsHolder[0]?.let { c -> safeBounds(c)?.let { r -> Rect(r.left, r.top, r.right, r.top + r.width * 1.5f) } }) }),
     ) {
         Box(
             modifier = if (isSharedPoster && sharedScope != null && animScope != null && sharedContentState != null) {
@@ -915,7 +915,7 @@ fun SearchSkeletonGrid() {
 }
 
 @Composable
-fun PosterRow(heading: String, tags: List<RowTag>, titles: List<ApiTitle>, onOpen: (ApiTitle, String) -> Unit, onDownloadClick: ((ApiTitle) -> Unit)? = null, iconRes: Int? = null, onBounds: ((ApiTitle, Rect) -> Unit)? = null, reverseHiddenId: Long? = null, reverseFade: Float = 1f, scrollStore: MutableMap<String, Pair<Int, Int>>? = null, onLongPress: ((ApiTitle) -> Unit)? = null) {
+fun PosterRow(heading: String, tags: List<RowTag>, titles: List<ApiTitle>, onOpen: (ApiTitle, String) -> Unit, onDownloadClick: ((ApiTitle) -> Unit)? = null, iconRes: Int? = null, onBounds: ((ApiTitle, Rect) -> Unit)? = null, reverseHiddenId: Long? = null, reverseFade: Float = 1f, scrollStore: MutableMap<String, Pair<Int, Int>>? = null, onLongPress: ((ApiTitle, Rect?) -> Unit)? = null) {
     // 4.9 fix 2: LazyRow state lived inside PosterRow, so when home
     // was disposed during a detail (AnimatedContent replaces home
     // with detail), the row state died with it and on back the row
@@ -958,7 +958,7 @@ fun PosterRow(heading: String, tags: List<RowTag>, titles: List<ApiTitle>, onOpe
         }
         Spacer(Modifier.height(12.dp))
         LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(titles, key = { it.id }) { PosterCard(it, { onOpen(it, "${heading}-${it.id}") }, onDownloadClick, onBounds = { rect -> onBounds?.invoke(it, rect) }, reverseHiddenId = reverseHiddenId, reverseFade = reverseFade, slot = "${heading}-${it.id}", onLongClick = { onLongPress?.invoke(it) }) }
+            items(titles, key = { it.id }) { PosterCard(it, { onOpen(it, "${heading}-${it.id}") }, onDownloadClick, onBounds = { rect -> onBounds?.invoke(it, rect) }, reverseHiddenId = reverseHiddenId, reverseFade = reverseFade, slot = "${heading}-${it.id}", onLongClick = { rect -> onLongPress?.invoke(it, rect) }) }
         }
     }
 }
@@ -983,7 +983,7 @@ fun CarouselDot(selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 @OptIn(ExperimentalSharedTransitionApi::class)
-fun EditorsPickCarousel(picks: List<ApiTitle>, onOpen: (ApiTitle, String) -> Unit, onDownloadClick: ((ApiTitle) -> Unit)? = null, autoScroll: Boolean = true, onBounds: ((ApiTitle, Rect) -> Unit)? = null, reverseHiddenId: Long? = null, reverseFade: Float = 1f, initialPage: Int = -1, onPageChange: ((Int) -> Unit)? = null, onLongPress: ((ApiTitle) -> Unit)? = null) {
+fun EditorsPickCarousel(picks: List<ApiTitle>, onOpen: (ApiTitle, String) -> Unit, onDownloadClick: ((ApiTitle) -> Unit)? = null, autoScroll: Boolean = true, onBounds: ((ApiTitle, Rect) -> Unit)? = null, reverseHiddenId: Long? = null, reverseFade: Float = 1f, initialPage: Int = -1, onPageChange: ((Int) -> Unit)? = null, onLongPress: ((ApiTitle, Rect?) -> Unit)? = null) {
     // 1.9-dev4.8: Editor's pick is now Editor's PICKS, a 5-item
     // carousel, and the description lines are GONE altogether (JS's
     // call) — title + type pill + buttons only, over the poster.
@@ -1113,7 +1113,7 @@ fun EditorsPickCarousel(picks: List<ApiTitle>, onOpen: (ApiTitle, String) -> Uni
                     .combinedClickable(interactionSource = cInteraction, indication = null, onClick = {
                         cardCoords[0]?.let { c -> safeBounds(c)?.let { onBounds?.invoke(pick, it) } }
                         onOpen(pick, "carousel-${pick.id}")
-                    }, onLongClick = { onLongPress?.invoke(pick) }),
+                    }, onLongClick = { onLongPress?.invoke(pick, cardCoords[0]?.let { c -> safeBounds(c) }) }),
             ) {
                 // 4.8.15 carousel shared poster, poster-only:
                 // title/buttons/gradient stay in the card and slide
@@ -1727,14 +1727,14 @@ fun AnipullAppInner() {
     var sheetFor by remember { mutableStateOf<ApiTitle?>(null) }
     // 1.9-dev5.0 QOL 1: hold popup target. Long-press on any card
     // sets this; HoldSheet (below) renders the 3-action sheet.
-    var holdFor by remember { mutableStateOf<ApiTitle?>(null) }
+    var holdFor by remember { mutableStateOf<Pair<ApiTitle, Rect?>?>(null) }
     val haptics = LocalHapticFeedback.current
     val hapticsOn = context.getSharedPreferences("anipull_settings", android.content.Context.MODE_PRIVATE).getBoolean("haptics", true)
     // 1.9-dev5.0 QOL 3: Show Editor's Picks toggle (Layout).
     val showEditorsPicks = context.getSharedPreferences("anipull_settings", android.content.Context.MODE_PRIVATE).getBoolean("show_editor_picks", true)
-    fun onCardLongPress(t: ApiTitle) {
+    fun onCardLongPress(t: ApiTitle, rect: Rect? = null) {
         if (hapticsOn) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        holdFor = t
+        holdFor = t to rect
     }
     var liveSections by remember { mutableStateOf<List<HomeSection>?>(null) }
     // 2.0-dev2.4: jobs feed the Recently Downloaded home row
@@ -2347,7 +2347,12 @@ fun AnipullAppInner() {
             onOpen = { t, slot -> openTitle(t, slot) },
             onBrowseHome = { goTab(Tab.Home) },
             onRemove = { toggleSave(it) },
-            onLongPress = { onCardLongPress(it) },
+            onLongPress = { t, rect -> onCardLongPress(t, rect) },
+            onEmptyLibrary = {
+                savedTitles = emptyList()
+                saveLibraryTitles(context, savedTitles)
+                Toast.makeText(context, "Library emptied", Toast.LENGTH_SHORT).show()
+            },
         )
     } else {
         // 1.9-dev4.8.9: Home is ALWAYS mounted, even while a
@@ -2478,7 +2483,7 @@ fun AnipullAppInner() {
                                 results.chunked(2).forEach { pair ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         pair.forEach { t ->
-                                            PosterCard(t, onClick = { openTitle(t, "search-${t.id}") }, onDownloadClick = { sheetFor = it }, cardWidth = cardW, onBounds = { rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, slot = "search-${t.id}", onLongClick = { onCardLongPress(t) })
+                                            PosterCard(t, onClick = { openTitle(t, "search-${t.id}") }, onDownloadClick = { sheetFor = it }, cardWidth = cardW, onBounds = { rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, slot = "search-${t.id}", onLongClick = { rect -> onCardLongPress(t, rect) })
                                         }
                                         if (pair.size == 1) Spacer(Modifier.width(cardW))
                                     }
@@ -2508,7 +2513,7 @@ fun AnipullAppInner() {
                                 cachedTitles.take(12).chunked(2).forEach { pair ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         pair.forEach { t ->
-                                            PosterCard(t, onClick = { openTitle(t, "cached-${t.id}") }, onDownloadClick = { sheetFor = it }, cardWidth = cardW, onBounds = { rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, slot = "cached-${t.id}", onLongClick = { onCardLongPress(t) })
+                                            PosterCard(t, onClick = { openTitle(t, "cached-${t.id}") }, onDownloadClick = { sheetFor = it }, cardWidth = cardW, onBounds = { rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, slot = "cached-${t.id}", onLongClick = { rect -> onCardLongPress(t, rect) })
                                         }
                                         if (pair.size == 1) Spacer(Modifier.width(cardW))
                                     }
@@ -2520,7 +2525,7 @@ fun AnipullAppInner() {
             } else if (liveSections != null) {
                 val spotlight = liveSections!!.firstOrNull { it.name == "Spotlight" }
                 if (spotlight != null) {
-                    item(key = "home_weekend", contentType = "row") { Box(Modifier.animateItem()) { PosterRow("Weekend marathon picks", emptyList(), spotlight.titles.take(5), { t, slot -> openTitle(t, slot) }, { sheetFor = it }, R.drawable.ic_calendar, onBounds = { t, rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, scrollStore = rowScrollStore, onLongPress = { onCardLongPress(it) }) } }
+                    item(key = "home_weekend", contentType = "row") { Box(Modifier.animateItem()) { PosterRow("Weekend marathon picks", emptyList(), spotlight.titles.take(5), { t, slot -> openTitle(t, slot) }, { sheetFor = it }, R.drawable.ic_calendar, onBounds = { t, rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, scrollStore = rowScrollStore, onLongPress = { t, rect -> onCardLongPress(t, rect) }) } }
                 }
                 // 1.9-dev5.0 QOL 3: Show Editor's Picks toggle — off
                 // hides the whole carousel item, not just its motion.
@@ -2539,7 +2544,7 @@ fun AnipullAppInner() {
                         Spacer(Modifier.height(12.dp))
                         val picks = (listOfNotNull(featured) + (liveSections!!.firstOrNull { it.name == "Spotlight" }?.titles ?: emptyList()))
                             .distinctBy { it.id }.take(5)
-                        EditorsPickCarousel(picks, { t, slot -> openTitle(t, slot, isCarousel = true) }, { sheetFor = it }, autoScroll = context.getSharedPreferences("anipull_settings", android.content.Context.MODE_PRIVATE).getBoolean("carousel_auto", true) && !listState.isScrollInProgress && screen == null && !pageTransitioning, onBounds = { t, rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, initialPage = carouselPage, onPageChange = { carouselPage = it }, onLongPress = { onCardLongPress(it) })
+                        EditorsPickCarousel(picks, { t, slot -> openTitle(t, slot, isCarousel = true) }, { sheetFor = it }, autoScroll = context.getSharedPreferences("anipull_settings", android.content.Context.MODE_PRIVATE).getBoolean("carousel_auto", true) && !listState.isScrollInProgress && screen == null && !pageTransitioning, onBounds = { t, rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, initialPage = carouselPage, onPageChange = { carouselPage = it }, onLongPress = { t, rect -> onCardLongPress(t, rect) })
                     } } }
                 }
                 liveSections!!.filter { it.name != "Spotlight" }.forEach { section ->
@@ -2555,7 +2560,7 @@ fun AnipullAppInner() {
                         "Top 10 Month" -> R.drawable.ic_trophy
                         else -> null
                     }
-                    item(key = "home_section_${section.name}", contentType = "row") { Box(Modifier.animateItem()) { PosterRow(section.name, emptyList(), section.titles, { t, slot -> openTitle(t, slot) }, { sheetFor = it }, icon, onBounds = { t, rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, scrollStore = rowScrollStore, onLongPress = { onCardLongPress(it) }) } }
+                    item(key = "home_section_${section.name}", contentType = "row") { Box(Modifier.animateItem()) { PosterRow(section.name, emptyList(), section.titles, { t, slot -> openTitle(t, slot) }, { sheetFor = it }, icon, onBounds = { t, rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, scrollStore = rowScrollStore, onLongPress = { t, rect -> onCardLongPress(t, rect) }) } }
                 }
             } else if (homeFailed) {
                 // 1.9-dev2: failed load = skeletons + retry, never demo
@@ -2597,7 +2602,7 @@ fun AnipullAppInner() {
             // They load progressively in the background, like home rows.
             if (!searchMode && query.isBlank() && liveSections != null) {
                 extraSections.forEach { section ->
-                    item(key = "home_extra_${section.name}", contentType = "row") { Box(Modifier.animateItem()) { PosterRow(section.name, emptyList(), section.titles, { t, slot -> openTitle(t, slot) }, { sheetFor = it }, null, onBounds = { t, rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, scrollStore = rowScrollStore, onLongPress = { onCardLongPress(it) }) } }
+                    item(key = "home_extra_${section.name}", contentType = "row") { Box(Modifier.animateItem()) { PosterRow(section.name, emptyList(), section.titles, { t, slot -> openTitle(t, slot) }, { sheetFor = it }, null, onBounds = { t, rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, scrollStore = rowScrollStore, onLongPress = { t, rect -> onCardLongPress(t, rect) }) } }
                 }
             }
             // 1.9-dev4.8: Explore — after all catalogs, a grid (not a
@@ -2666,7 +2671,7 @@ fun AnipullAppInner() {
                                 shownExplore.chunked(exploreCols).forEach { trio ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         trio.forEach { t ->
-                                            PosterCard(t, onClick = { openTitle(t, "explore-${t.id}") }, onDownloadClick = { sheetFor = it }, cardWidth = cardW, onBounds = { rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, slot = "explore-${t.id}", onLongClick = { onCardLongPress(t) })
+                                            PosterCard(t, onClick = { openTitle(t, "explore-${t.id}") }, onDownloadClick = { sheetFor = it }, cardWidth = cardW, onBounds = { rect -> posterBounds[t.id] = rect }, reverseHiddenId = pageHiddenId, reverseFade = pageHiddenFade, slot = "explore-${t.id}", onLongClick = { rect -> onCardLongPress(t, rect) })
                                         }
                                         repeat(exploreCols - trio.size) { Spacer(Modifier.width(cardW)) }
                                     }
@@ -2819,10 +2824,11 @@ fun AnipullAppInner() {
         DownloadSheet(title = title, onDismiss = { sheetFor = null }, onDownloadStarted = { showDownloadSnackbar(it) })
     }
     // 1.9-dev5.0 QOL 1: hold popup. Exactly 3 actions, nothing else.
-    holdFor?.let { title ->
+    holdFor?.let { (title, anchor) ->
         val wasSaved = savedTitles.any { it.id == title.id }
-        HoldSheet(
+        LongPressOverlay(
             title = title,
+            anchor = anchor,
             isSaved = wasSaved,
             onDismiss = { holdFor = null },
             onSaveToggle = {
@@ -2832,6 +2838,7 @@ fun AnipullAppInner() {
             },
             onDownload = { holdFor = null; sheetFor = title },
             onShare = { shareText(context, title.title); holdFor = null },
+            onDetails = { holdFor = null; openTitle(title, "hold-${title.id}") },
         )
     }
     // 1.9-dev5.0 updater: auto-check sheet, home entry only —
@@ -3034,13 +3041,15 @@ fun LibraryScreen(
     onOpen: (ApiTitle, String) -> Unit,
     onBrowseHome: () -> Unit,
     onRemove: (ApiTitle) -> Unit,
-    onLongPress: ((ApiTitle) -> Unit)? = null,
+    onLongPress: ((ApiTitle, Rect?) -> Unit)? = null,
+    onEmptyLibrary: () -> Unit = {},
 ) {
     // Library = manage what the user already touched. Saved = favourited
     // for later downloading. Downloaded = actually on the device — that
     // section only becomes real in 2.0, when downloads land officially,
     // so until then it is an honest empty state, not a fake list.
     var section by remember { mutableStateOf("Saved") }
+    var confirmEmpty by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3049,7 +3058,34 @@ fun LibraryScreen(
             .padding(horizontal = 16.dp),
     ) {
         Spacer(Modifier.height(8.dp))
-        Text("Library", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Library", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont, modifier = Modifier.weight(1f))
+            if (saved.isNotEmpty()) {
+                Text(
+                    "Empty library", color = Pink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                        .border(1.dp, Pink.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                        .clickable { confirmEmpty = true }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
+        }
+        if (confirmEmpty) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmEmpty = false },
+                title = { Text("Empty library?", color = TextMain, fontWeight = FontWeight.Bold, fontFamily = HeadingFont) },
+                text = { Text("Remove all ${saved.size} titles? This can't be undone.", color = Muted) },
+                confirmButton = {
+                    TextButton(onClick = { confirmEmpty = false; onEmptyLibrary() }) {
+                        Text("Empty", color = Pink, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmEmpty = false }) { Text("Cancel", color = Muted) }
+                },
+                containerColor = Card,
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text("Your saved anime, and what is actually on your device.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
         Spacer(Modifier.height(16.dp))
@@ -3089,11 +3125,11 @@ fun LibraryScreen(
                 androidx.compose.foundation.layout.BoxWithConstraints {
                     val cardW = (maxWidth - 12.dp) / 2
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(saved.chunked(2)) { pair ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(saved.chunked(2), key = { pair -> pair.joinToString("-") { it.id.toString() } }) { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.animateItem()) {
                                 pair.forEach { t ->
                                     Column(modifier = Modifier.width(cardW)) {
-                                        PosterCard(t, onClick = { onOpen(t, "library-${t.id}") }, cardWidth = cardW, slot = "library-${t.id}", onLongClick = { onLongPress?.invoke(t) })
+                                        PosterCard(t, onClick = { onOpen(t, "library-${t.id}") }, cardWidth = cardW, slot = "library-${t.id}", onLongClick = { rect -> onLongPress?.invoke(t, rect) })
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             "Remove from Library",
@@ -4882,7 +4918,28 @@ fun DownloadsScreen(onBack: () -> Unit, onBrowse: () -> Unit, onDownloadStarted:
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (activeSection.isNotEmpty()) {
-                    item { Text("Active", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = HeadingFont) }
+                    item {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column {
+                                Text("Active", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = HeadingFont)
+                                val doneCount = completed.size
+                                Text(
+                                    "${activeSection.count { it.state == JobState.DOWNLOADING }} downloading · ${activeSection.count { it.state == JobState.QUEUED }} queued" +
+                                        if (doneCount > 0) " · $doneCount done" else "",
+                                    color = Muted, fontSize = 12.sp,
+                                )
+                            }
+                            // dev2.41: cancel-all distinct from per-job cancel.
+                            Text(
+                                "Cancel all", color = Pink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    activeSection.filter { it.state == JobState.QUEUED || it.state == JobState.DOWNLOADING || it.state == JobState.PAUSED }
+                                        .forEach { DownloadEngine.cancel(it.id) }
+                                    showToast(context, "Cancelling all downloads")
+                                },
+                            )
+                        }
+                    }
                     items(activeSection, key = { it.id }) { job -> DownloadJobRow(job, onDownloadStarted) }
                 }
                 if (cancelled.isNotEmpty()) {
@@ -5888,8 +5945,14 @@ private suspend fun resolveAndEnqueue(
     listServer: Int? = null, // server that served the fallback list, tried first
     wifiOverride: Boolean = false, // true = an explicit per-episode confirm consented to any network
     onAttempt: ((Int) -> Unit)? = null, // fires with each server number as it is tried
+    // dev2.41: snapshot link displayed in the sheet at tap time
+    // (live best-so-far / forced retained) — enqueued as-is, no
+    // re-resolve, no switching after the tap.
+    preResolved: ResolvedDownload? = null,
 ): ResolveOutcome {
-    val attempt = resolveOnly(context, title, episode, quality, serverOverride, anilistId, fromMediaIndex, listServer, onAttempt)
+    val attempt = if (preResolved != null && preResolved.link !is ResolvedLink.Failed)
+        ResolveAttempt(preResolved, false)
+    else resolveOnly(context, title, episode, quality, serverOverride, anilistId, fromMediaIndex, listServer, onAttempt)
     val resolved = attempt.resolved
     return when (val link = resolved.link) {
         is ResolvedLink.Failed -> {
@@ -5964,6 +6027,14 @@ private sealed class SweepResult {
     object Checking : SweepResult()
     data class Done(val sizeLabel: String?) : SweepResult()
     object Failed : SweepResult()
+}
+
+// dev2.41 batch check line state.
+private sealed class BatchCheck {
+    object Checking : BatchCheck()
+    data class Known(val label: String, val bytes: Long?, val server: Int?) : BatchCheck()
+    object Unknown : BatchCheck()
+    data class Skipped(val reason: String) : BatchCheck()
 }
 
 private sealed class SheetSizeState {
@@ -6054,12 +6125,15 @@ private fun EpisodeDownloadSheet(
     // 2.0-dev2.35: cached-at-open / settled notifications so the
     // sweep shows "Ready" instead of a fake checking animation,
     // and compare-all receives sweep-known sizes to show instantly.
-    onSweepCached: ((winner: Int?, sizeLabel: String?) -> Unit)? = null,
+    onSweepCached: ((winner: Int?, sizeLabel: String?, download: ResolvedDownload?) -> Unit)? = null,
     onSweepSettled: (() -> Unit)? = null,
     // Compare-all found a better size: mark that tile Done
     // (winner fill itself derives from winnerServer/sheetSize).
     onSweepWinner: ((winner: Int, sizeLabel: String) -> Unit)? = null,
     onCompareAll: ((quality: String, audio: String, known: Map<Int, String>, onResult: (Int, String?) -> Unit) -> Unit)? = null,
+    // dev2.41: retained sweep links + live best-so-far.
+    retainedLinks: Map<Int, ResolvedDownload> = emptyMap(),
+    sweepBest: ResolvedDownload? = null,
 ) {
     var quality by remember(row.number) { mutableStateOf(initialQuality) }
     var audio by remember(row.number) { mutableStateOf(initialAudio) }
@@ -6128,6 +6202,17 @@ private fun EpisodeDownloadSheet(
             sheetSize = SheetSizeState.Unknown
             return@LaunchedEffect
         }
+        // Forced pick with a retained landed link: instant, no
+        // re-check, size is that server's own.
+        if (server != 0 && !explicitRecheck) {
+            retainedLinks[server]?.let { retained ->
+                winnerServer = server
+                sizeFromCache = false
+                val label = retained.link.sizeLabel() ?: (sweep[server] as? SweepResult.Done)?.sizeLabel
+                sheetSize = label?.let { SheetSizeState.Known(it) } ?: SheetSizeState.Unknown
+                return@LaunchedEffect
+            }
+        }
         // Explicit recheck skips the cache branch entirely and
         // replays the sweep; confirm/download still uses cache.
         val cached = if (explicitRecheck) null else ResolveCache.lookup(context, title.id, row.number, audio, quality, server, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
@@ -6137,7 +6222,7 @@ private fun EpisodeDownloadSheet(
             // 2.0-dev2.35: already-known result — "Ready", winner
             // tile filled, no pretend checking animation.
             sizeFromCache = true
-            onSweepCached?.invoke(cached?.serverNumber, cachedLink.sizeLabel())
+            onSweepCached?.invoke(cached?.serverNumber, cachedLink.sizeLabel(), cached)
             cachedLink.sizeLabel()?.let { sheetSize = SheetSizeState.Known(it); return@LaunchedEffect }
             sheetSize = SheetSizeState.Checking
             sheetSizeLabelForLink(cachedLink, quality, audio)?.let { sheetSize = SheetSizeState.Known(it); return@LaunchedEffect }
@@ -6163,8 +6248,24 @@ private fun EpisodeDownloadSheet(
             landedLink.sizeLabel()?.let { sheetSize = SheetSizeState.Known(it); return@LaunchedEffect }
             sheetSizeLabelForLink(landedLink, quality, audio)?.let { sheetSize = SheetSizeState.Known(it); return@LaunchedEffect }
         }
-        sheetSize = SheetSizeState.Unknown
+        // Retained/tile fallback: never "couldn't check" while a
+        // tile already shows a number for this pick.
+        val fallbackServer = if (server != 0) server else sweepBest?.serverNumber
+        val fallbackLabel = fallbackServer?.let {
+            retainedLinks[it]?.link?.sizeLabel() ?: (sweep[it] as? SweepResult.Done)?.sizeLabel
+        }
+        if (fallbackLabel != null) {
+            winnerServer = fallbackServer
+            sheetSize = SheetSizeState.Known(fallbackLabel)
+        } else sheetSize = SheetSizeState.Unknown
     }
+    // Live best-so-far while checking (Auto): displayed winner
+    // updates only when a better match lands (sweepBest is
+    // mode-aware); settle drops "so far" via sheetSize Known.
+    val liveBest = if (server == 0 && sheetSize is SheetSizeState.Checking) sweepBest else null
+    val liveLabel = liveBest?.link?.sizeLabel()
+        ?: liveBest?.serverNumber?.let { (sweep[it] as? SweepResult.Done)?.sizeLabel }
+    val displayWinner = liveBest?.serverNumber ?: winnerServer
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(16.dp),
@@ -6244,8 +6345,15 @@ private fun EpisodeDownloadSheet(
                             Text("  via Server $winnerServer", color = Pink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    is SheetSizeState.Checking ->
-                        Text("checking servers…", color = TextMain, fontSize = 14.sp)
+                    is SheetSizeState.Checking -> if (liveBest != null) {
+                        if (liveLabel != null) {
+                            Text(liveLabel, color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("  via Server ${liveBest.serverNumber} so far", color = Pink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        } else {
+                            Text("size unknown", color = TextMain, fontSize = 14.sp)
+                            Text("  via Server ${liveBest.serverNumber} so far", color = Pink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else Text("checking servers…", color = TextMain, fontSize = 14.sp)
                     is SheetSizeState.Unknown ->
                         // Winner exists, size just unknown — say
                         // that; "couldn't check" is only for no
@@ -6365,7 +6473,7 @@ private fun EpisodeDownloadSheet(
             ) {
                 raceCandidateNumbers(context, 0, quality).forEach { n ->
                     val result = sweep[n]
-                    val isWinner = winnerServer == n && server == 0 && sheetSize is SheetSizeState.Known
+                    val isWinner = displayWinner == n && server == 0 && (sheetSize is SheetSizeState.Known || liveBest != null)
                     val filled = isWinner || server == n
                     Column(
                         modifier = Modifier.weight(1f),
@@ -6417,7 +6525,7 @@ private fun EpisodeDownloadSheet(
                         Spacer(Modifier.height(3.dp))
                         Text(
                             when (result) {
-                                is SweepResult.Done -> tileSizeText(result.sizeLabel) ?: "✓"
+                                is SweepResult.Done -> tileSizeText(result.sizeLabel) ?: "?"
                                 is SweepResult.Failed -> "✕"
                                 is SweepResult.Checking -> "…"
                                 null -> ""
@@ -6439,6 +6547,7 @@ private fun EpisodeDownloadSheet(
             Text(
                 when {
                     server != 0 -> "Using Server $server only"
+                    liveBest != null -> "Best match so far · Server ${liveBest.serverNumber}" + (liveLabel?.let { " · $it" } ?: " · size unknown")
                     sheetSize is SheetSizeState.Checking -> "Checking all servers…"
                     winnerServer != null && sizeFromCache ->
                         "Ready · Server $winnerServer" + ((sheetSize as? SheetSizeState.Known)?.label?.let { " · $it" } ?: " · size unknown")
@@ -6463,6 +6572,145 @@ private fun EpisodeDownloadSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = Pink),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Download Episode ${row.number}", color = OnAccent, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+
+// dev2.41: batch download sheet — quality/audio prefilled from
+// defaults, parallel per-episode size checks with live lines and
+// running total, Download enabled immediately (checked episodes
+// use their winner from cache, unchecked resolve in the job).
+@Composable
+private fun BatchDownloadSheet(
+    rows: List<EpisodeRow>,
+    title: ApiTitle,
+    initialQuality: String,
+    initialAudio: String,
+    checks: Map<Int, BatchCheck>,
+    onStartChecks: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    var quality by remember { mutableStateOf(initialQuality) }
+    var audio by remember { mutableStateOf(initialAudio) }
+    val context = LocalContext.current
+    LaunchedEffect(quality, audio) { onStartChecks(quality, audio) }
+    val known = checks.values.filterIsInstance<BatchCheck.Known>()
+    val checkedCount = checks.values.count { it is BatchCheck.Known || it is BatchCheck.Unknown }
+    val skippedCount = checks.values.count { it is BatchCheck.Skipped }
+    val totalBytes = known.mapNotNull { it.bytes }.sum()
+    val downloadable = rows.size - skippedCount
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Card).padding(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Download ${rows.size} episodes", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = HeadingFont)
+                    Text(title.title, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                TextButton(onClick = onDismiss, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp), modifier = Modifier.size(32.dp)) {
+                    Text("✕", color = Muted, fontSize = 16.sp)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Quality", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("360", "480", "720", "1080").forEach { q ->
+                    OutlinedButton(
+                        onClick = { quality = q },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (quality == q) Pink else Color.Transparent,
+                            contentColor = Color.White,
+                        ),
+                    ) { Text("${q}p", fontSize = 13.sp) }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Audio", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.03f)).padding(4.dp),
+            ) {
+                listOf("Sub", "Dub").forEach { a ->
+                    Box(
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
+                            .background(if (audio == a) Pink else Color.Transparent)
+                            .clickable { audio = a }.padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(a, color = if (audio == a) OnAccent else Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            LazyColumn(modifier = Modifier.fillMaxWidth().height(220.dp)) {
+                items(rows, key = { it.number }) { row ->
+                    val check = checks[row.number]
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            when (check) {
+                                is BatchCheck.Known -> "Episode ${row.number} checked"
+                                is BatchCheck.Skipped -> "Episode ${row.number}"
+                                else -> "Episode ${row.number}"
+                            },
+                            color = TextMain, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            when (check) {
+                                is BatchCheck.Known -> check.label
+                                is BatchCheck.Skipped -> check.reason
+                                BatchCheck.Unknown -> "couldn't check"
+                                else -> "checking…"
+                            },
+                            color = when (check) {
+                                is BatchCheck.Known -> TextMain
+                                is BatchCheck.Skipped -> Teal
+                                else -> Muted
+                            },
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                when {
+                    quality.isBlank() || (audio != "Sub" && audio != "Dub") -> "Pick quality and audio to check sizes."
+                    checkedCount + skippedCount >= rows.size ->
+                        (if (totalBytes > 0) "~${formatSizeBytes(totalBytes, true).removePrefix("~")} total" else "Total size unknown") +
+                            " · ${rows.size} episodes" +
+                            if (skippedCount > 0) " · $skippedCount already on device" else ""
+                    totalBytes > 0 -> "~${formatSizeBytes(totalBytes, true).removePrefix("~")} so far · $checkedCount/${rows.size - skippedCount} checked"
+                    else -> "Checking sizes… $checkedCount/${rows.size - skippedCount}"
+                },
+                color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    when {
+                        quality.isBlank() -> showToast(context, "Pick a quality first")
+                        audio != "Sub" && audio != "Dub" -> showToast(context, "Pick Sub or Dub first")
+                        downloadable <= 0 -> showToast(context, "Already on device")
+                        else -> onConfirm(quality, audio)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Pink),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    if (downloadable > 0) "Download $downloadable episode${if (downloadable == 1) "" else "s"}" else "Download",
+                    color = OnAccent, fontWeight = FontWeight.Bold,
+                )
+            }
         }
     }
 }
@@ -6686,6 +6934,75 @@ private class EpisodeListState(
     private var sweepGen = 0
     private var sweepComboKey: String? = null
     private var lastWarmServer: Int? = null
+    // dev2.41: sweep links retained IN MEMORY ONLY while the sheet
+    // is open for one (title,row,quality,audio) combo — forcing a
+    // tile / tapping Download mid-check uses the displayed link
+    // instantly. Discarded on dismiss / combo change / recheck;
+    // never persisted, never evicts the Auto cache winner.
+    var retainedLinks by mutableStateOf<Map<Int, ResolvedDownload>>(emptyMap())
+    private var retainedAtMs = mapOf<Int, Long>()
+    private var retainedSeq = mapOf<Int, Int>()
+    private var retainedCounter = 0
+    private var retainedCombo: String? = null
+    var retainedQuality: String = "1080"
+    fun retainLink(server: Int, download: ResolvedDownload) {
+        if (download.link is ResolvedLink.Failed) return
+        retainedLinks = retainedLinks + (server to download)
+        retainedAtMs = retainedAtMs + (server to System.currentTimeMillis())
+        if (server !in retainedSeq) retainedSeq = retainedSeq + (server to retainedCounter++)
+    }
+    fun freshRetained(server: Int): ResolvedDownload? {
+        val at = retainedAtMs[server] ?: return null
+        if (System.currentTimeMillis() - at > ResolveCache.ttlMs(server)) return null
+        return retainedLinks[server]
+    }
+    fun clearRetained() {
+        retainedLinks = emptyMap(); retainedAtMs = emptyMap()
+        retainedSeq = emptyMap(); retainedCounter = 0; retainedCombo = null
+    }
+    // Live best-so-far among retained links, mode-aware: exact tier
+    // first, then unknown, then downgrade; size/kind per mode,
+    // fastest = first landed.
+    fun sweepBest(): ResolvedDownload? {
+        val req = qualityHeight(retainedQuality)
+        val fresh = retainedLinks.entries.mapNotNull { (n, d) -> freshRetained(n)?.let { n to it } }
+        if (fresh.isEmpty()) return null
+        fun tier(d: ResolvedDownload): Int {
+            val offered = d.link.offeredHeight()
+            return when {
+                offered != null && offered >= req -> 0
+                offered == null -> 1
+                else -> 2
+            }
+        }
+        val bestTier = fresh.minOf { tier(it.second) }
+        val pool = fresh.filter { tier(it.second) == bestTier }
+        val smaller = preferSmallerFiles(context); val largest = preferLargestFiles(context)
+        val direct = preferDirectDownloads(context); val soft = preferSoftDownloads(context)
+        fun kindRank(d: ResolvedDownload): Int = when {
+            direct -> if (d.link is ResolvedLink.DirectMp4) 0 else 1
+            soft -> if ((d.link as? ResolvedLink.Hls)?.hardSubbed == true) 1 else 0
+            else -> 0
+        }
+        val sorted = pool.sortedWith(compareBy(
+            { kindRank(it.second) },
+            {
+                val size = it.second.link.sizeBytes()
+                when {
+                    smaller -> size?.toDouble() ?: Double.MAX_VALUE
+                    largest -> -(size?.toDouble() ?: 0.0)
+                    else -> 0.0
+                }
+            },
+            { retainedSeq[it.first] ?: Int.MAX_VALUE },
+        ))
+        return sorted.first().second
+    }
+    // dev2.41 batch sheet state.
+    var batchRows by mutableStateOf<List<EpisodeRow>?>(null)
+    var batchChecks by mutableStateOf<Map<Int, BatchCheck>>(emptyMap())
+    private var batchGen = 0
+    private var pendingBatch: Triple<List<EpisodeRow>, String, String>? = null
     var showWifiPopup by mutableStateOf(false)
     private var pendingWifiAction: (() -> Unit)? = null
     var pendingPull by mutableStateOf<PendingPull?>(null)
@@ -6730,6 +7047,7 @@ private class EpisodeListState(
         // downgrade once for the whole batch instead (see
         // downloadSelected) — per-episode toasts would spam.
         notifyDowngrade: Boolean = true,
+        preResolved: ResolvedDownload? = null,
     ): ResolveOutcome {
         resolving = resolving + episode.number
         rowErrors = rowErrors - episode.number
@@ -6743,7 +7061,7 @@ private class EpisodeListState(
         // 2.0-dev2.6 (E): the await now reads the SHARED map
         // (awaitInFlightResolve), so a warm started by the OTHER
         // state (detail vs sheet) coalesces too.
-        awaitInFlightResolve(title.id, episode.number, episode.audio, quality, serverOverride, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
+        if (preResolved == null) awaitInFlightResolve(title.id, episode.number, episode.audio, quality, serverOverride, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context))
         val outcome = resolveAndEnqueue(
             context, title, episode, quality,
             serverOverride = serverOverride,
@@ -6752,6 +7070,7 @@ private class EpisodeListState(
             listServer = listServer,
             wifiOverride = wifiOverride,
             onAttempt = { n -> resolvingServer = resolvingServer + (episode.number to n) },
+            preResolved = preResolved,
         )
         resolving = resolving - episode.number
         resolvingServer = resolvingServer - episode.number
@@ -6781,13 +7100,13 @@ private class EpisodeListState(
     // The confirm sheet's choices override the list defaults; the
     // audio choice is baked into a copy of the EpisodeInfo because
     // the resolve path reads episode.audio.
-    fun pull(row: EpisodeRow, qualityOverride: String? = null, audioOverride: String? = null, serverChoiceOverride: Int? = null) {
+    fun pull(row: EpisodeRow, qualityOverride: String? = null, audioOverride: String? = null, serverChoiceOverride: Int? = null, preResolved: ResolvedDownload? = null) {
         // 2.0-dev2.34: first-download Wi-Fi popup replaces the
         // old silent wifiOverride bypass.
-        wifiGate { pullNow(row, qualityOverride, audioOverride, serverChoiceOverride) }
+        wifiGate { pullNow(row, qualityOverride, audioOverride, serverChoiceOverride, preResolved) }
     }
 
-    private fun pullNow(row: EpisodeRow, qualityOverride: String? = null, audioOverride: String? = null, serverChoiceOverride: Int? = null) {
+    private fun pullNow(row: EpisodeRow, qualityOverride: String? = null, audioOverride: String? = null, serverChoiceOverride: Int? = null, preResolved: ResolvedDownload? = null) {
         scope.launch {
             // 2.0-dev2.18: honest feedback. The old code announced
             // "Download queued" BEFORE resolving, so a failed
@@ -6807,6 +7126,7 @@ private class EpisodeListState(
                 qualityOverride ?: quality,
                 serverChoiceOverride ?: serverOverride,
                 wifiOverride = false,
+                preResolved = preResolved,
             )
             when (outcome) {
                 is ResolveOutcome.Enqueued -> notifyDownloadStarted("Download queued — Episode ${row.number}")
@@ -6884,10 +7204,11 @@ private class EpisodeListState(
 
     // 2.0-dev2.35: cached result at open/combo-change — winner
     // tile only, everything else neutral, no fake checking.
-    fun setSweepCached(winner: Int?, sizeLabel: String?) {
+    fun setSweepCached(winner: Int?, sizeLabel: String?, download: ResolvedDownload? = null) {
         sweepGen++
         sweepComboKey = null
         sweep = winner?.let { mapOf(it to SweepResult.Done(sizeLabel)) } ?: emptyMap()
+        if (winner != null && download != null) retainLink(winner, download)
     }
 
     // 2.0-dev2.35: race settled — racers that never reported
@@ -6959,6 +7280,9 @@ private class EpisodeListState(
         }
         var gen = -1
         if (feedSweep) {
+            val combo = "${title.id}|${row.number}|$quality|$audio"
+            if (force || combo != retainedCombo) { clearRetained(); retainedCombo = combo }
+            retainedQuality = quality
             // Already feeding this exact combo (sheet effect +
             // warmAll both ask) — keep its generation/callbacks.
             // An explicit recheck (force) never coalesces: it
@@ -6968,7 +7292,10 @@ private class EpisodeListState(
             }
             sweepComboKey = key
             gen = ++sweepGen
-            sweep = raceCandidateNumbers(context, server, quality).associateWith { SweepResult.Checking }
+            // Forced pick keeps other tiles' landed results; only
+            // Auto (re)starts the full sweep.
+            sweep = if (server == 0) raceCandidateNumbers(context, server, quality).associateWith { SweepResult.Checking }
+                else sweep + (server to SweepResult.Checking)
             // A silent warm for this combo can't feed the sweep —
             // cancel and restart it as the feeding priority race.
             if (key !in sweepFeedingKeys) resolveInFlight[key]?.cancel()
@@ -6985,6 +7312,10 @@ private class EpisodeListState(
                     if (gen == sweepGen) {
                         sweep = sweep + (n to if (link is ResolvedLink.Failed) SweepResult.Failed
                             else SweepResult.Done(link.sizeLabel()))
+                        if (link !is ResolvedLink.Failed) {
+                            val offered = link.offeredHeight()
+                            retainLink(n, ResolvedDownload(link, n, offered != null && offered < qualityHeight(quality)))
+                        }
                     }
                 },
                 forceFresh = force,
@@ -7012,6 +7343,13 @@ private class EpisodeListState(
                 val link = attempt?.resolved?.link
                 val label = if (link == null || link is ResolvedLink.Failed) null
                     else link.sizeLabel() ?: sheetSizeLabelForLink(link, quality, audio)
+                if (link != null && link !is ResolvedLink.Failed) {
+                    retainLink(n, ResolvedDownload(link, n, attempt.resolved.downgraded))
+                    if (label != null && link.sizeLabel() == null) {
+                        // keep tile/size consistent with probed label
+                        sweep = sweep + (n to SweepResult.Done(label))
+                    }
+                }
                 onResult(n, label)
             }
         }
@@ -7093,6 +7431,7 @@ private class EpisodeListState(
     // callbacks, and resume the list warms the card pre-empted.
     fun onSheetDismiss(row: EpisodeRow) {
         cancelSheetWarms(row)
+        clearRetained()
         sweepGen++
         onConfirmDismiss()
         rows?.let { preResolveRows(it) }
@@ -7127,31 +7466,101 @@ private class EpisodeListState(
     // end, then the selection clears. Single-episode download is
     // the acceptance bar for this build; the batch is wired and
     // its phone testing comes later.
-    fun downloadSelected() {
-        val chosen = rows?.filter { selected.contains(it.number) } ?: return
+    // dev2.41: batch sheet. No server forcing — per-episode Auto.
+    fun jobForRowAudio(number: Int, audioLabel: String): DownloadJob? =
+        jobs.firstOrNull {
+            it.animeTitle == title.title && it.episodeNumber == number &&
+                it.audio.equals(audioLabel, ignoreCase = true) &&
+                it.state != JobState.CANCELLED && it.state != JobState.FAILED
+        }
+
+    fun openBatch() {
+        val chosen = rows?.filter { selected.contains(it.number) }?.distinctBy { it.number } ?: return
         if (chosen.isEmpty()) return
-        val q = prefs.getString("quality", "1080p")?.removeSuffix("p")?.takeIf { it.isNotBlank() && it != "ask" } ?: "1080"
-        val a = (prefs.getString("language", "Sub") ?: "Sub").takeIf { it != "ask" } ?: "Sub"
-        val s = preferredServerNumber(context)
-        wifiGate { downloadSelectedNow(q, a, s) }
+        batchRows = chosen
     }
 
-    private fun downloadSelectedNow(q: String, a: String, s: Int) {
-        val chosen = rows?.filter { selected.contains(it.number) } ?: return
-        scope.launch {
+    fun dismissBatch() {
+        batchGen++
+        batchRows = null
+        batchChecks = emptyMap()
+    }
+
+    fun startBatchChecks(q: String, a: String) {
+        val chosen = batchRows ?: return
+        val gen = ++batchGen
+        if (q.isBlank() || (a != "Sub" && a != "Dub")) { batchChecks = emptyMap(); return }
+        val seed = mutableMapOf<Int, BatchCheck>()
+        val toCheck = mutableListOf<EpisodeRow>()
+        for (row in chosen) {
+            val job = jobForRowAudio(row.number, a)
+            val cached = if (job == null) ResolveCache.lookup(context, title.id, row.number, audioCode(a), q, 0, null, preferSmallerFiles(context), preferDirectDownloads(context), preferSoftDownloads(context), preferLargestFiles(context)) else null
+            when {
+                job != null -> seed[row.number] = BatchCheck.Skipped(
+                    when (job.state) {
+                        JobState.COMPLETED -> "Downloaded"
+                        JobState.QUEUED -> "Queued"
+                        JobState.PAUSED -> "Paused"
+                        else -> "Downloading"
+                    },
+                )
+                cached != null && cached.link.sizeLabel() != null ->
+                    seed[row.number] = BatchCheck.Known(cached.link.sizeLabel()!!, cached.link.sizeBytes(), cached.serverNumber)
+                else -> { seed[row.number] = BatchCheck.Checking; toCheck += row }
+            }
+        }
+        batchChecks = seed
+        // Parallel checks, bounded by the existing 4-permit warm
+        // semaphore; each is a full Auto race, coalesced + cached
+        // so confirm enqueues from cache.
+        for (row in toCheck) {
+            val deferred = warmSizeFor(row, q, a, 0, feedSweep = false)
+            preResolveScope.launch {
+                val attempt = runCatching { deferred.await() }.getOrNull()
+                if (gen != batchGen) return@launch
+                val link = attempt?.resolved?.link
+                val check = if (link == null || link is ResolvedLink.Failed) BatchCheck.Unknown
+                    else {
+                        val label = link.sizeLabel() ?: sheetSizeLabelForLink(link, q, a)
+                        if (label == null) BatchCheck.Unknown
+                        else BatchCheck.Known(label, link.sizeBytes() ?: sizeLabelMb(label)?.let { (it * 1024 * 1024).toLong() }, attempt.resolved.serverNumber)
+                    }
+                if (gen == batchGen) batchChecks = batchChecks + (row.number to check)
+            }
+        }
+    }
+
+    fun confirmBatch(q: String, a: String) {
+        val chosen = batchRows ?: return
+        batchGen++
+        batchRows = null
+        batchChecks = emptyMap()
+        wifiGate { downloadSelectedNow(q, a, chosen) }
+    }
+
+    private fun downloadSelectedNow(q: String, a: String, chosenIn: List<EpisodeRow>) {
+        // Skip already-downloaded/active at confirm too (backstop).
+        val chosen = chosenIn.distinctBy { it.number }.filter { jobForRowAudio(it.number, a) == null }
+        val skipped = chosenIn.size - chosen.size
+        // App-lifetime scope: leaving the screen / dismissing the
+        // sheet never abandons un-enqueued episodes.
+        preResolveScope.launch {
             var ok = 0
             var firstError: String? = null
-            // 2.0-dev2.5: downgrade is reported ONCE for the batch,
-            // not once per episode (runPull's per-episode toast is
-            // suppressed below) — first offered height wins.
             var downgraded = 0
             var downgradedQuality: Int? = null
-            for (row in chosen) {
-                val outcome = runPull(
-                    row.info.copy(audio = audioCode(a)), row.anilistId, row.fromMediaIndex,
-                    if (row.fromMediaIndex) null else fallbackServer,
-                    q, s, wifiOverride = false, notifyDowngrade = false,
-                )
+            val failed = mutableSetOf<Int>()
+            for ((index, row) in chosen.withIndex()) {
+                val outcome = runCatching {
+                    runPull(
+                        row.info.copy(audio = audioCode(a)), row.anilistId, row.fromMediaIndex,
+                        if (row.fromMediaIndex) null else fallbackServer,
+                        q, 0, wifiOverride = false, notifyDowngrade = false,
+                    )
+                }.getOrElse { e ->
+                    DownloadLogs.log("RESOLVE", "batch ep ${row.number} exception ${e.javaClass.simpleName}: ${e.message ?: ""}")
+                    ResolveOutcome.Error("Episode ${row.number} couldn't be fetched — tap to retry.")
+                }
                 when (outcome) {
                     is ResolveOutcome.Enqueued -> {
                         ok++
@@ -7160,15 +7569,26 @@ private class EpisodeListState(
                             if (downgradedQuality == null) downgradedQuality = outcome.actualQuality
                         }
                     }
-                    is ResolveOutcome.Error -> if (firstError == null) firstError = outcome.message
-                    ResolveOutcome.NeedsClearance -> break
+                    is ResolveOutcome.Error -> {
+                        failed += row.number
+                        if (firstError == null) firstError = outcome.message
+                    }
+                    ResolveOutcome.NeedsClearance -> {
+                        // Resume the tail after clearance instead of
+                        // silently dropping it.
+                        pendingBatch = Triple(chosen.drop(index + 1), q, a)
+                        break
+                    }
                 }
             }
-            selected = emptySet()
-            // 2.0-dev2.5 Defect 6: one snackbar for the batch, same
-            // as the single-episode path (was a toast).
-            if (ok > 0) notifyDownloadStarted("Downloading $ok episode${if (ok == 1) "" else "s"}")
+            // Keep failed episodes selected for one-tap retry.
+            selected = failed
+            if (ok > 0) notifyDownloadStarted(
+                "Downloading $ok episode${if (ok == 1) "" else "s"}" +
+                    if (skipped > 0) " · $skipped already on device" else "",
+            )
             else if (firstError != null) showToast(context, firstError)
+            else if (skipped > 0) showToast(context, "Already on device")
             if (downgraded > 0) showToast(context, downgradeMessage(downgradedQuality))
         }
     }
@@ -7228,16 +7648,26 @@ private class EpisodeListState(
                 }
             }
         }
+        pendingBatch?.let { (tail, q, a) ->
+            pendingBatch = null
+            if (tail.isNotEmpty()) downloadSelectedNow(q, a, tail)
+        }
     }
 
-    fun onClearanceCancel() { showClearanceDialog = false; pendingPull = null }
+    fun onClearanceCancel() { showClearanceDialog = false; pendingPull = null; pendingBatch = null }
 
     fun onConfirmDismiss() { confirmRow = null }
 
     fun onConfirm(q: String, a: String, s: Int) {
         val row = confirmRow ?: return
         confirmRow = null
-        pull(row, qualityOverride = q, audioOverride = a, serverChoiceOverride = s)
+        // Snapshot the displayed winner: forced retained always;
+        // Auto only mid-check (settled = normal cache path).
+        val snapshot = if (s != 0) freshRetained(s)
+            else if (sweep.values.any { it is SweepResult.Checking }) sweepBest() else null
+        if (snapshot != null) { sweepGen++; cancelSheetWarms(row) }
+        pull(row, qualityOverride = q, audioOverride = a, serverChoiceOverride = s, preResolved = snapshot)
+        clearRetained()
     }
 }
 
@@ -7569,7 +7999,7 @@ private fun LazyListScope.EpisodeList(state: EpisodeListState) {
             onViewChange = { state.setView(it) },
             resolving = state.resolving, resolvingServer = state.resolvingServer, rowErrors = state.rowErrors,
             selected = state.selected, onRowTap = { state.onRowTap(it) }, onRowLongPress = { state.onRowLongPress(it) },
-            onDownloadSelected = { state.downloadSelected() }, onClearSelection = { state.clearSelection() },
+            onDownloadSelected = { state.openBatch() }, onClearSelection = { state.clearSelection() },
         )
         state.mediaResult == null -> item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -7630,7 +8060,7 @@ private fun LazyListScope.EpisodeList(state: EpisodeListState) {
                     onViewChange = { state.setView(it) },
                     resolving = state.resolving, resolvingServer = state.resolvingServer, rowErrors = state.rowErrors,
                     selected = state.selected, onRowTap = { state.onRowTap(it) }, onRowLongPress = { state.onRowLongPress(it) },
-                    onDownloadSelected = { state.downloadSelected() }, onClearSelection = { state.clearSelection() },
+                    onDownloadSelected = { state.openBatch() }, onClearSelection = { state.clearSelection() },
                 )
             }
             }
@@ -7721,10 +8151,24 @@ private fun EpisodeListDialogs(state: EpisodeListState) {
             onConfirm = { q, a, s -> state.onConfirm(q, a, s) },
             onWarmSize = { q, a, s, force -> state.warmSizeFor(row, q, a, s, feedSweep = true, force = force) },
             sweep = state.sweep,
-            onSweepCached = { w, label -> state.setSweepCached(w, label) },
+            onSweepCached = { w, label, dl -> state.setSweepCached(w, label, dl) },
             onSweepSettled = { state.settleSweep() },
             onSweepWinner = { w, label -> state.setSweepWinner(w, label) },
             onCompareAll = { q, a, known, cb -> state.compareAll(row, q, a, known, cb) },
+            retainedLinks = state.retainedLinks,
+            sweepBest = state.sweepBest(),
+        )
+    }
+    state.batchRows?.let { batch ->
+        BatchDownloadSheet(
+            rows = batch,
+            title = state.title,
+            initialQuality = if (state.prefs.getString("quality", "1080p") == "ask") "" else state.quality.ifBlank { "1080" },
+            initialAudio = if (state.prefs.getString("language", "Sub") == "ask") "" else state.initialAudio,
+            checks = state.batchChecks,
+            onStartChecks = { q, a -> state.startBatchChecks(q, a) },
+            onDismiss = { state.dismissBatch() },
+            onConfirm = { q, a -> state.confirmBatch(q, a) },
         )
     }
 }
@@ -7926,7 +8370,7 @@ private fun LazyListScope.EpisodeRowsSection(
                         onClick = { onDownloadSelected?.invoke() },
                         colors = ButtonDefaults.buttonColors(containerColor = Pink),
                         modifier = Modifier.weight(1f),
-                    ) { Text("Download ${selected.size} episode${if (selected.size == 1) "" else "s"}", color = OnAccent, fontWeight = FontWeight.Bold) }
+                    ) { Text("Proceed to download · ${selected.size} episode${if (selected.size == 1) "" else "s"}", color = OnAccent, fontWeight = FontWeight.Bold) }
                     Text(
                         "Clear", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable { onClearSelection?.invoke() },

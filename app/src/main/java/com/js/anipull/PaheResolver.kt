@@ -41,10 +41,10 @@ internal class PaheEpisodeSource(
         lastCallMs = System.currentTimeMillis()
     }
 
-    private fun cookieHeaders(extra: Map<String, String> = emptyMap()): Map<String, String> {
+    private fun cookieHeaders(extra: Map<String, String> = emptyMap(), sendCookies: Boolean = true): Map<String, String> {
         val headers = mutableMapOf<String, String>()
         // Referer: Pahe's API expects a browser-like request.
-        clearanceCookie?.takeIf { it.isNotBlank() }?.let { raw ->
+        if (sendCookies) clearanceCookie?.takeIf { it.isNotBlank() }?.let { raw ->
             headers["Cookie"] = if (raw.contains("cf_clearance=")) raw else "cf_clearance=$raw"
         }
         // Replay with the exact UA that minted the clearance — a
@@ -406,7 +406,7 @@ internal class PaheEpisodeSource(
             try {
                 val resp = CronetHttp.requestWithRetry(
                     url = url,
-                    headers = cookieHeaders(mapOf("Referer" to "https://animepahe.pw/")),
+                    headers = cookieHeaders(mapOf("Referer" to "https://animepahe.pw/"), sendCookies = false),
                     timeoutMs = 15_000,
                     followRedirects = true,
                 )
@@ -455,7 +455,7 @@ internal class PaheEpisodeSource(
             pace()
             CronetHttp.requestWithRetry(
                 url = paheWinUrl,
-                headers = cookieHeaders(mapOf("Referer" to "https://$paheHost/")),
+                headers = cookieHeaders(mapOf("Referer" to "https://$paheHost/"), sendCookies = false),
                 timeoutMs = 10_000,
                 followRedirects = true,
             )
@@ -563,6 +563,21 @@ internal class PaheEpisodeSource(
                 ?: return ResolvedLink.Failed("Could not open the episode page.")
             val html = playResp.text
             val variants = parseVariants(html)
+            // dev2.41 diagnostics: play-page class only (never
+            // values/URLs) so a dead session is distinguishable
+            // from a changed player.
+            val playClass = when {
+                html.contains("Just a moment", true) || html.contains("cf-challenge", true) ||
+                    html.contains("Verify you are human", true) -> "challenge"
+                variants.isNotEmpty() -> "player"
+                html.contains("login", true) && html.contains("password", true) -> "login"
+                html.contains("http-equiv=\"refresh\"", true) || html.contains("window.location", true) -> "redirect"
+                else -> "other"
+            }
+            DownloadLogs.log("RESOLVE", "Server 3: play class=$playClass variants=${variants.size} winLinks=${parsePaheWinLinks(html).size}")
+            if (playClass == "challenge") {
+                return ResolvedLink.Failed("The source is still showing its security check — the session didn't stick. Tap Retry to solve it again.")
+            }
             val chosen = pickVariant(variants, episode.audio, quality)
             // DDL first: try the pahe.win link at the chosen variant's
             // index first (same order as the buttons), then the rest.

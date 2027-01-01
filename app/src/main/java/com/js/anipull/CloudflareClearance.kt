@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
 // interstitial is still showing (the store can hold a stale one).
 
 data class Clearance(
-    val cookieValue: String, // just the cf_clearance token, not the full cookie string
+    val cookieValue: String, // full Cookie header (cf_clearance + companions); old token-only values still replay
     val userAgent: String, // the WebView UA that minted it — replay must use this exact UA
     val mintedAtMs: Long,
     val host: String = CloudflareClearance.PAHE_HOST,
@@ -186,9 +186,13 @@ object CloudflareClearance {
         } catch (_: Exception) {
             null
         } ?: return null
-        return raw.split(";").map { it.trim() }
-            .firstOrNull { it.startsWith("cf_clearance=") }
-            ?.removePrefix("cf_clearance=")?.takeIf { it.isNotBlank() }
+        // dev2.41: harvest ALL stored cookies for the host, not
+        // only cf_clearance — companion session cookies are part
+        // of the session the play page expects. Values are stored
+        // for replay only, never logged.
+        val parts = raw.split(";").map { it.trim() }.filter { it.contains("=") }
+        if (parts.none { it.startsWith("cf_clearance=") && it.length > "cf_clearance=".length }) return null
+        return parts.joinToString("; ")
     }
 
     // 2.0-dev1.4: the ONLY correct harvest check. A clearance counts
