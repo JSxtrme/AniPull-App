@@ -69,16 +69,16 @@
     ]
   },
   "dev": {
-    "versionCode": 106,
-    "versionName": "2.0-dev2.45",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.45/anipull-2.0-dev2.45.apk",
-    "sha256": "487acb7babf8afddadb1a75ee3e20f6c8590e4a087043a3b3f566d1a65b2ffac",
+    "versionCode": 107,
+    "versionName": "2.0-dev2.46",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.46/anipull-2.0-dev2.46.apk",
+    "sha256": "2e5260728ae553fe0a954da2733a43b9da8089c2d88489ab8575ae9b5292b271",
     "features": [
-      "New splash animation that flies into the home header.",
-      "New Anipull wordmark font."
+      "Startup animation now plays from the very first frame and the logo flies into the header as one element."
     ],
     "fixes": [
-      "First launch on mobile data no longer defaults to Wi-Fi-only downloads."
+      "No more duplicate logo or snap during the startup animation.",
+      "App size back under 16MB."
     ]
   }
 }
