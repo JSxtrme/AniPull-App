@@ -69,16 +69,16 @@
     ]
   },
   "dev": {
-    "versionCode": 107,
-    "versionName": "2.0-dev2.46",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.46/anipull-2.0-dev2.46.apk",
-    "sha256": "7943ededeb55c87e2977029aae5419fab274259667c19f07e273e792b1b1bef0",
+    "versionCode": 108,
+    "versionName": "2.0-dev2.47",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.47/anipull-2.0-dev2.47.apk",
+    "sha256": "73c49bd7222260b02669a27a5ae815da5062a375092eb2a63bedb0108ae50b63",
     "features": [
-      "Startup animation now plays from the very first frame and the logo flies into the header as one element."
+      "Startup animation plays fully, then fades into home. Header logo is static again."
     ],
     "fixes": [
-      "No more duplicate logo or snap during the startup animation.",
-      "App size back under 16MB."
+      "System splash icon no longer zoomed in.",
+      "First frames of the startup animation no longer eaten."
     ]
   }
 }
