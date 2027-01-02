@@ -69,15 +69,16 @@
     ]
   },
   "dev": {
-    "versionCode": 105,
-    "versionName": "2.0-dev2.44",
-    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.44/anipull-2.0-dev2.44.apk",
-    "sha256": "f15d40fe2b4f6b890d3551123d7669ccb713fe554e0bfa16281589db6da20813",
+    "versionCode": 106,
+    "versionName": "2.0-dev2.45",
+    "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.45/anipull-2.0-dev2.45.apk",
+    "sha256": "487acb7babf8afddadb1a75ee3e20f6c8590e4a087043a3b3f566d1a65b2ffac",
     "features": [
-      "Hold an anime, drag to Save, Details or Share, and let go \u2014 it just works."
+      "New splash animation that flies into the home header.",
+      "New Anipull wordmark font."
     ],
     "fixes": [
-      "Library remove animation spreads naturally now, and the empty library screen sits centred with a smooth fade."
+      "First launch on mobile data no longer defaults to Wi-Fi-only downloads."
     ]
   }
 }
