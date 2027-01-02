@@ -1,1 +1,1 @@
-{"features": ["Startup animation now plays from the very first frame and the logo flies into the header as one element."], "fixes": ["No more duplicate logo or snap during the startup animation.", "App size back under 16MB."]}
+{"features": ["Startup animation plays fully, then fades into home. Header logo is static again."], "fixes": ["System splash icon no longer zoomed in.", "First frames of the startup animation no longer eaten."]}

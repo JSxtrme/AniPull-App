@@ -377,17 +377,7 @@ fun TopBar() {
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // dev2.45: during the splash fly-to-header the real header
-        // lockup stays invisible (slot kept) and reports its rect;
-        // the overlay lockup lands exactly on it, then this shows.
-        LogoRow(
-            iconSize = 30.dp, nameSize = 28.sp,
-            modifier = Modifier
-                .onGloballyPositioned { c ->
-                    SplashGate.headerRect = Rect(c.positionInRoot(), c.size.toSize())
-                }
-                .graphicsLayer { alpha = if (SplashGate.headerHidden) 0f else 1f },
-        )
+        LogoRow(iconSize = 30.dp, nameSize = 28.sp)
     }
 }
 
@@ -1859,14 +1849,12 @@ fun AnipullAppInner() {
     // Previously this was true only when there was no cache, so on
     // every relaunch the cached home appeared instantly and the
     // animation never showed.
-    // dev2.45: cold start (splash not yet played this process)
-    // composes home immediately UNDER the splash overlay so the
-    // header rect exists for the fly-to-header landing and home
-    // can fade in beneath; warm/recreate keeps the old loading
-    // screen. splashDone gates update/verify prompts off splash.
+    // dev2.47: cold start composes home immediately UNDER the
+    // splash overlay, revealed when it fades out; warm/recreate
+    // keeps the old loading screen. splashDone gates
+    // update/verify prompts off splash.
     var showLoading by remember { mutableStateOf(SplashGate.played) }
     var splashDone by remember { mutableStateOf(SplashGate.played) }
-    val splashHomeAlpha = remember { Animatable(if (SplashGate.played) 1f else 0f) }
     var fetchAttempt by remember { mutableStateOf(0) }
     // 1.9-dev4 dock state, Nuvio's NuvioNavBarScrollState verbatim in
     // spirit: a continuous labelVisibility fraction, 1f = expanded
@@ -2381,7 +2369,7 @@ fun AnipullAppInner() {
         )
     } else if (showLoading) {
         LoadingScreen()
-    } else Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = splashHomeAlpha.value }.pointerInput(holdPointer) {
+    } else Box(modifier = Modifier.fillMaxSize().pointerInput(holdPointer) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -2954,10 +2942,10 @@ fun AnipullAppInner() {
     if (splashDone && onboardingDone && !showLoading) {
         Server3VerifyPrompt()
     }
-    // dev2.45: cold-start splash overlay (Lottie + fly-to-header),
+    // dev2.47: cold-start splash overlay (Lottie only, no fly),
     // once per process, only once home is the underlying screen.
     if (!splashDone && onboardingDone && beforeYouStartShownV75) {
-        SplashOverlay(homeAlpha = splashHomeAlpha) { splashDone = true }
+        SplashOverlay { splashDone = true }
     }
 }
 
