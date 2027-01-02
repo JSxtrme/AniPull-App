@@ -72,7 +72,7 @@
     "versionCode": 107,
     "versionName": "2.0-dev2.46",
     "apkUrl": "https://github.com/JSxtrme/AniPull-App/releases/download/2.0-dev2.46/anipull-2.0-dev2.46.apk",
-    "sha256": "2e5260728ae553fe0a954da2733a43b9da8089c2d88489ab8575ae9b5292b271",
+    "sha256": "7943ededeb55c87e2977029aae5419fab274259667c19f07e273e792b1b1bef0",
     "features": [
       "Startup animation now plays from the very first frame and the logo flies into the header as one element."
     ],
