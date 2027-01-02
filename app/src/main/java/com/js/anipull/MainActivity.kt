@@ -18,6 +18,17 @@ class MainActivity : ComponentActivity() {
         // Load saved accent/theme before first composition, so the
         // app never flashes default pink on launch.
         loadThemePrefs(this)
+        // dev2.45: first launch on mobile data -> "download only
+        // on Wi-Fi" defaults OFF (it would block every download).
+        // Only when wifi_only was never set; existing users who
+        // toggled it are untouched. Wi-Fi first launch keeps ON.
+        val settingsPrefs = getSharedPreferences("anipull_settings", MODE_PRIVATE)
+        if (!settingsPrefs.contains("wifi_only")) {
+            val cm = getSystemService(android.net.ConnectivityManager::class.java)
+            if (cm?.isActiveNetworkMetered == true) {
+                settingsPrefs.edit().putBoolean("wifi_only", false).apply()
+            }
+        }
         // 4.9 fix 9: install crash-log handler before any UI, so
         // crashes during startup are also recorded (see CrashLogs.kt).
         CrashLogs.install(this)

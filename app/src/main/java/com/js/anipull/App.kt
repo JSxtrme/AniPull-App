@@ -143,6 +143,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.res.painterResource
@@ -212,6 +213,14 @@ private val OutfitFont = FontFamily(
 // weight the Text asked for. Note: this OTF uses CFF outlines — if
 // it ever fails to render on a phone, Compose falls back to the
 // system font, and the fix then is a TrueType conversion.
+// dev2.45: MuseoModerno Bold is the WORDMARK font only (JS pick
+// over Audiowide) — LogoRow, splash lockup, onboarding/Settings/
+// About logo text. Headings/body keep Outfit/SF.
+val MuseoFont = FontFamily(
+    Font(R.font.museo_moderno_bold, FontWeight.Bold),
+    Font(R.font.museo_moderno_bold, FontWeight.ExtraBold),
+)
+
 private val SFProDisplaySemibold = FontFamily(
     Font(R.font.sf_pro_display_semibold, FontWeight.SemiBold),
 )
@@ -324,7 +333,8 @@ fun LogoRow(
                 withStyle(SpanStyle(color = Pink)) { append("pull") }
             },
             fontSize = nameSize,
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.Bold,
+            fontFamily = MuseoFont,
             letterSpacing = (-0.4).sp,
         )
     }
@@ -346,7 +356,17 @@ fun TopBar() {
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LogoRow(iconSize = 30.dp, nameSize = 28.sp)
+        // dev2.45: during the splash fly-to-header the real header
+        // lockup stays invisible (slot kept) and reports its rect;
+        // the overlay lockup lands exactly on it, then this shows.
+        LogoRow(
+            iconSize = 30.dp, nameSize = 28.sp,
+            modifier = Modifier
+                .onGloballyPositioned { c ->
+                    SplashGate.headerRect = Rect(c.positionInRoot(), c.size.toSize())
+                }
+                .graphicsLayer { alpha = if (SplashGate.headerHidden) 0f else 1f },
+        )
     }
 }
 
@@ -1818,7 +1838,14 @@ fun AnipullAppInner() {
     // Previously this was true only when there was no cache, so on
     // every relaunch the cached home appeared instantly and the
     // animation never showed.
-    var showLoading by remember { mutableStateOf(true) }
+    // dev2.45: cold start (splash not yet played this process)
+    // composes home immediately UNDER the splash overlay so the
+    // header rect exists for the fly-to-header landing and home
+    // can fade in beneath; warm/recreate keeps the old loading
+    // screen. splashDone gates update/verify prompts off splash.
+    var showLoading by remember { mutableStateOf(SplashGate.played) }
+    var splashDone by remember { mutableStateOf(SplashGate.played) }
+    val splashHomeAlpha = remember { Animatable(if (SplashGate.played) 1f else 0f) }
     var fetchAttempt by remember { mutableStateOf(0) }
     // 1.9-dev4 dock state, Nuvio's NuvioNavBarScrollState verbatim in
     // spirit: a continuous labelVisibility fraction, 1f = expanded
@@ -2333,7 +2360,7 @@ fun AnipullAppInner() {
         )
     } else if (showLoading) {
         LoadingScreen()
-    } else Box(modifier = Modifier.fillMaxSize().pointerInput(holdPointer) {
+    } else Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = splashHomeAlpha.value }.pointerInput(holdPointer) {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -2887,7 +2914,7 @@ fun AnipullAppInner() {
     // never over a detail page or a Settings/Downloads/Library
     // screen. Plain dismiss hides it for this launch; Later
     // snoozes that versionCode (auto-check won't re-show it).
-    if (pendingUpdate != null && screen == null && !showSettings && !showDownloads && !showLibrary) {
+    if (splashDone && pendingUpdate != null && screen == null && !showSettings && !showDownloads && !showLibrary) {
         UpdateSheet(
             info = pendingUpdate!!,
             currentVersionName = installedVersionName(context),
@@ -2903,8 +2930,13 @@ fun AnipullAppInner() {
     // a couple of seconds after setup/home lands, only when
     // no clearance is stored and the user hasn't declined
     // twice. See Server3VerifyPrompt.
-    if (onboardingDone && !showLoading) {
+    if (splashDone && onboardingDone && !showLoading) {
         Server3VerifyPrompt()
+    }
+    // dev2.45: cold-start splash overlay (Lottie + fly-to-header),
+    // once per process, only once home is the underlying screen.
+    if (!splashDone && onboardingDone && beforeYouStartShownV75) {
+        SplashOverlay(homeAlpha = splashHomeAlpha) { splashDone = true }
     }
 }
 
@@ -3408,7 +3440,7 @@ fun LoadingScreen() {
                             withStyle(SpanStyle(color = Color.White)) { append("Ani") }
                             withStyle(SpanStyle(color = Pink)) { append("Pull") }
                         },
-                        fontSize = 42.sp, fontWeight = FontWeight.ExtraBold,
+                        fontSize = 42.sp, fontWeight = FontWeight.Bold, fontFamily = MuseoFont,
                     )
                     Spacer(Modifier.height(12.dp))
                     Text("Loading catalogs…", color = Muted, fontSize = 14.sp)
@@ -3521,7 +3553,7 @@ fun OnboardingScreen(onFinish: () -> Unit, startPage: Int = 0) {
                                     withStyle(SpanStyle(color = Color.White)) { append("Ani") }
                                     withStyle(SpanStyle(color = Pink)) { append("pull") }
                                 },
-                                fontSize = 46.sp, fontWeight = FontWeight.ExtraBold,
+                                fontSize = 46.sp, fontWeight = FontWeight.Bold, fontFamily = MuseoFont,
                             )
                         }
                         Spacer(Modifier.height(20.dp))

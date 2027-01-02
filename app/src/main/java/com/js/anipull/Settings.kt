@@ -160,7 +160,7 @@ fun SettingsHub(onBack: () -> Unit, onOpen: (String) -> Unit) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 androidx.compose.foundation.Image(painter = painterResource(R.drawable.ic_logo_glyph), contentDescription = null, modifier = Modifier.size(44.dp))
                 Spacer(Modifier.height(8.dp))
-                Text("Anipull", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont)
+                Text("Anipull", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = MuseoFont)
                 Text("Download-only anime. No streaming, no tracking.", color = Muted, fontSize = 13.sp)
                 Text("${BuildConfig.VERSION_NAME} · com.js.anipull", color = Faint, fontSize = 12.sp)
             }
@@ -1109,7 +1109,7 @@ fun AboutPage() {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         androidx.compose.foundation.Image(painter = painterResource(R.drawable.ic_logo_glyph), contentDescription = null, modifier = Modifier.size(52.dp))
         Spacer(Modifier.height(12.dp))
-        Text("Anipull", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, fontFamily = HeadingFont)
+        Text("Anipull", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.Bold, fontFamily = MuseoFont)
         Text("Download-only anime. No streaming, no tracking.", color = Muted, fontSize = 13.sp)
         Text("${BuildConfig.VERSION_NAME} · com.js.anipull", color = Faint, fontSize = 12.sp)
     }

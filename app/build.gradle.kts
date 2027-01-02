@@ -13,8 +13,8 @@ android {
         applicationId = "com.js.anipull"
         minSdk = 26
         targetSdk = 36
-        versionCode = 105
-        versionName = "2.0-dev2.44"
+        versionCode = 106
+        versionName = "2.0-dev2.45"
         // 2.0-dev1.5: Cronet ships a native lib per ABI (~7 MB for
         // arm64, ~4 MB for armv7, ~7 MB each for x86/x86_64). Only
         // real-phone ABIs are packaged — x86/x86_64 are emulators
@@ -142,5 +142,11 @@ dependencies {
     // the translucent dock, not a fake tint. Toggle in Settings.
     implementation("dev.chrisbanes.haze:haze:1.3.1")
     implementation("dev.chrisbanes.haze:haze-materials:1.3.1")
+    // dev2.45: compottie plays JS's splash Lottie (bundled asset,
+    // JsonString spec — no network module). 2.1.0 is the newest
+    // release whose Compose/Kotlin floor (foundation 1.10.1,
+    // Kotlin 2.3.0) fits this project's 1.10.0 / 2.3.20; 2.2+
+    // needs foundation 1.11+/Kotlin 2.4.
+    implementation("io.github.alexzhirkevich:compottie:2.1.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
