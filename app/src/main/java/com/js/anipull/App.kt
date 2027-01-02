@@ -216,20 +216,41 @@ private val OutfitFont = FontFamily(
 // dev2.45: MuseoModerno Bold is the WORDMARK font only (JS pick
 // over Audiowide) — LogoRow, splash lockup, onboarding/Settings/
 // About logo text. Headings/body keep Outfit/SF.
-val MuseoFont = FontFamily(
-    Font(R.font.museo_moderno_bold, FontWeight.Bold),
-    Font(R.font.museo_moderno_bold, FontWeight.ExtraBold),
-)
+// dev2.46: Museo + SF ship as base64 TEXT assets, decoded once
+// to cacheDir in MainActivity before setContent. Reason: the
+// GitHub push route cannot carry binaries — dev2.45's res/font
+// Museo TTF landed in the repo as base64 text, Android fell
+// back to the default font, and JS rightly said the header
+// still looked like the old font. Both fonts are subset
+// (Latin/punct/symbols, coverage verified) so the b64 is tiny.
+// State vars so first composition already has the real fonts.
+var MuseoFont by mutableStateOf<FontFamily>(FontFamily.Default)
+private var SFProDisplaySemibold by mutableStateOf<FontFamily>(FontFamily.Default)
+private var SFHeadingFamily by mutableStateOf<FontFamily>(FontFamily.Default)
 
-private val SFProDisplaySemibold = FontFamily(
-    Font(R.font.sf_pro_display_semibold, FontWeight.SemiBold),
-)
-private val SFHeadingFamily = FontFamily(
-    Font(R.font.sf_pro_display_semibold, FontWeight.Normal),
-    Font(R.font.sf_pro_display_semibold, FontWeight.SemiBold),
-    Font(R.font.sf_pro_display_semibold, FontWeight.Bold),
-    Font(R.font.sf_pro_display_semibold, FontWeight.ExtraBold),
-)
+fun initBundledFonts(context: android.content.Context) {
+    fun decode(asset: String, outName: String): java.io.File? = runCatching {
+        val out = java.io.File(context.cacheDir, outName)
+        val b64 = context.assets.open(asset).bufferedReader().readText()
+        out.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+        out
+    }.getOrNull()
+    decode("museo_moderno_bold.ttf.b64", "museo_moderno_bold.ttf")?.let { f ->
+        MuseoFont = FontFamily(
+            Font(f, FontWeight.Bold),
+            Font(f, FontWeight.ExtraBold),
+        )
+    }
+    decode("sf_pro_display_semibold.otf.b64", "sf_pro_display_semibold.otf")?.let { f ->
+        SFProDisplaySemibold = FontFamily(Font(f, FontWeight.SemiBold))
+        SFHeadingFamily = FontFamily(
+            Font(f, FontWeight.Normal),
+            Font(f, FontWeight.SemiBold),
+            Font(f, FontWeight.Bold),
+            Font(f, FontWeight.ExtraBold),
+        )
+    }
+}
 // 1.9-dev4.8.1: accent, AMOLED and heading font are now LIVE state,
 // not fixed vals, so Settings can change them and the whole app
 // recomposes. Pink/Bg/Card/HeadingFont are getters over that state —
@@ -316,6 +337,7 @@ fun LogoRow(
     modifier: Modifier = Modifier,
     iconSize: androidx.compose.ui.unit.Dp = 24.dp,
     nameSize: androidx.compose.ui.unit.TextUnit = 18.sp,
+    gap: androidx.compose.ui.unit.Dp = 8.dp,
 ) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         // dev2.40: no square chip — transparent comet glyph only,
@@ -326,7 +348,7 @@ fun LogoRow(
             contentDescription = "Anipull icon",
             modifier = Modifier.size(iconSize),
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(gap))
         Text(
             text = buildAnnotatedString {
                 withStyle(SpanStyle(color = Color.White)) { append("Ani") }
@@ -335,7 +357,6 @@ fun LogoRow(
             fontSize = nameSize,
             fontWeight = FontWeight.Bold,
             fontFamily = MuseoFont,
-            letterSpacing = (-0.4).sp,
         )
     }
 }
@@ -3438,7 +3459,7 @@ fun LoadingScreen() {
                     Text(
                         text = buildAnnotatedString {
                             withStyle(SpanStyle(color = Color.White)) { append("Ani") }
-                            withStyle(SpanStyle(color = Pink)) { append("Pull") }
+                            withStyle(SpanStyle(color = Pink)) { append("pull") }
                         },
                         fontSize = 42.sp, fontWeight = FontWeight.Bold, fontFamily = MuseoFont,
                     )
@@ -3679,11 +3700,10 @@ fun OnboardingScreen(onFinish: () -> Unit, startPage: Int = 0) {
 }
 
 // 2.0-dev2.14: the Frieren onboarding art ships as a base64
-// TEXT asset (app/src/main/assets/frieren_onboarding.jpg.b64 —
-// the GitHub push route rejects binaries, so the JPEG travels
-// as text and is decoded once per process, cached here). A
-// failed decode returns null and the screen falls back to the
-// solid background + scrim, never a crash.
+// TEXT asset (the GitHub push route rejects binaries), decoded
+// once per process, cached here. dev2.46: recompressed q82 at
+// full 1920px before b64 (829KB -> 301KB JPEG). A failed decode
+// returns null and the screen falls back to solid bg + scrim.
 private var frierenBitmapCache: androidx.compose.ui.graphics.ImageBitmap? = null
 
 @Composable

@@ -1,1 +1,1 @@
-{"features": ["New splash animation that flies into the home header.", "New Anipull wordmark font."], "fixes": ["First launch on mobile data no longer defaults to Wi-Fi-only downloads."]}
+{"features": ["Startup animation now plays from the very first frame and the logo flies into the header as one element."], "fixes": ["No more duplicate logo or snap during the startup animation.", "App size back under 16MB."]}

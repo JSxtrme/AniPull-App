@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.animation.core.animateFloatAsState
@@ -160,7 +161,13 @@ fun SettingsHub(onBack: () -> Unit, onOpen: (String) -> Unit) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 androidx.compose.foundation.Image(painter = painterResource(R.drawable.ic_logo_glyph), contentDescription = null, modifier = Modifier.size(44.dp))
                 Spacer(Modifier.height(8.dp))
-                Text("Anipull", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = MuseoFont)
+                Text(
+                    text = androidx.compose.ui.text.buildAnnotatedString {
+                        withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White)) { append("Ani") }
+                        withStyle(androidx.compose.ui.text.SpanStyle(color = Pink)) { append("pull") }
+                    },
+                    fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = MuseoFont,
+                )
                 Text("Download-only anime. No streaming, no tracking.", color = Muted, fontSize = 13.sp)
                 Text("${BuildConfig.VERSION_NAME} · com.js.anipull", color = Faint, fontSize = 12.sp)
             }
@@ -1109,7 +1116,13 @@ fun AboutPage() {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         androidx.compose.foundation.Image(painter = painterResource(R.drawable.ic_logo_glyph), contentDescription = null, modifier = Modifier.size(52.dp))
         Spacer(Modifier.height(12.dp))
-        Text("Anipull", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.Bold, fontFamily = MuseoFont)
+        Text(
+            text = androidx.compose.ui.text.buildAnnotatedString {
+                withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White)) { append("Ani") }
+                withStyle(androidx.compose.ui.text.SpanStyle(color = Pink)) { append("pull") }
+            },
+            fontSize = 28.sp, fontWeight = FontWeight.Bold, fontFamily = MuseoFont,
+        )
         Text("Download-only anime. No streaming, no tracking.", color = Muted, fontSize = 13.sp)
         Text("${BuildConfig.VERSION_NAME} · com.js.anipull", color = Faint, fontSize = 12.sp)
     }

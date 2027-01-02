@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- dev2.46: black window from the first frame — the system
+         splash and any pre-compose gap match the app background
+         (#0A0A0C) instead of grey/black flashes eating the
+         Lottie start. -->
+    <style name="Theme.Anipull" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0A0A0C</item>
+        <item name="android:statusBarColor">#0A0A0C</item>
+        <item name="android:navigationBarColor">#0A0A0C</item>
+    </style>
+</resources>
